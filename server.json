@@ -1,0 +1,99 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.bunkerity/bunkerweb-mcp",
+  "title": "BunkerWeb",
+  "description": "Operate BunkerWeb, the open-source WAF, through its API: services, bans, configs, jobs.",
+  "version": "0.7.0",
+  "websiteUrl": "https://github.com/bunkerity/bunkerweb-mcp",
+  "repository": {
+    "url": "https://github.com/bunkerity/bunkerweb-mcp",
+    "source": "github"
+  },
+  "packages": [
+    {
+      "registryType": "pypi",
+      "registryBaseUrl": "https://pypi.org",
+      "identifier": "bunkerweb-mcp",
+      "version": "0.7.0",
+      "transport": {
+        "type": "stdio"
+      },
+      "environmentVariables": [
+        {
+          "name": "BUNKERWEB_BASE_URL",
+          "description": "Base URL of the BunkerWeb API, for example http://localhost:8888.",
+          "isRequired": true
+        },
+        {
+          "name": "BUNKERWEB_API_TOKEN",
+          "description": "BunkerWeb API bearer token. The server authenticates to BunkerWeb with it.",
+          "isRequired": true,
+          "isSecret": true
+        }
+      ]
+    },
+    {
+      "registryType": "oci",
+      "registryBaseUrl": "https://docker.io",
+      "identifier": "docker.io/bunkerity/bunkerweb-mcp:0.7.0",
+      "transport": {
+        "type": "streamable-http",
+        "url": "http://localhost:8080/mcp/",
+        "headers": [
+          {
+            "name": "Authorization",
+            "description": "Bearer token the server checks on /mcp/, sent as 'Bearer <token>'.",
+            "value": "Bearer {token}",
+            "isRequired": true,
+            "isSecret": true,
+            "variables": {
+              "token": {
+                "description": "The same token you set as BUNKERWEB_WEBSOCKET_TOKEN in the container.",
+                "isRequired": true,
+                "isSecret": true
+              }
+            }
+          }
+        ]
+      },
+      "runtimeHint": "docker",
+      "runtimeArguments": [
+        {
+          "type": "named",
+          "name": "--publish",
+          "description": "Publish the MCP port on the loopback interface only.",
+          "value": "127.0.0.1:8080:8080"
+        }
+      ],
+      "environmentVariables": [
+        {
+          "name": "BUNKERWEB_BASE_URL",
+          "description": "Base URL of the BunkerWeb API, reachable from inside the container.",
+          "isRequired": true
+        },
+        {
+          "name": "BUNKERWEB_API_TOKEN",
+          "description": "BunkerWeb API bearer token. The server authenticates to BunkerWeb with it.",
+          "isRequired": true,
+          "isSecret": true
+        },
+        {
+          "name": "BUNKERWEB_WEBSOCKET_TOKEN",
+          "description": "Token MCP clients send as Authorization: Bearer <token>. Required so /mcp/, /rpc and /ws are not open.",
+          "isRequired": true,
+          "isSecret": true
+        },
+        {
+          "name": "MCP_ALLOWED_HOSTS",
+          "description": "Host header values accepted by the DNS rebinding protection. Change it with the published port.",
+          "default": "localhost,localhost:8080,127.0.0.1,127.0.0.1:8080"
+        },
+        {
+          "name": "SEARCH_MODE",
+          "description": "Documentation search. disabled keeps the server free of an external search service.",
+          "default": "disabled"
+        }
+      ]
+    }
+  ]
+}

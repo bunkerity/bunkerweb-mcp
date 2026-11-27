@@ -6,21 +6,19 @@ services:
     env_file:
       - .env
     ports:
-      - "8080:8080"
+      - "127.0.0.1:8080:8080" # Loopback only: put BunkerWeb or another reverse proxy in front for remote access
     environment:
       - BUNKERWEB_BASE_URL=${BUNKERWEB_BASE_URL:-http://localhost:8888}
-      # To enable log tools, also set BUNKERWEB_LOGS_PATH=/var/log/bunkerweb,
-      # configure BUNKERWEB_WEBSOCKET_TOKEN, and add a read-only log mount below.
+      # Client token for /mcp/, /rpc and /ws: export it or set it in .env
+      - BUNKERWEB_WEBSOCKET_TOKEN=${BUNKERWEB_WEBSOCKET_TOKEN:?set BUNKERWEB_WEBSOCKET_TOKEN}
+      # DNS-rebinding protection stays on; add any other Host clients use (and its port) to this list
+      - MCP_ALLOWED_HOSTS=localhost,localhost:8080,127.0.0.1,127.0.0.1:8080,bw-mcp,bw-mcp:8080
+      # To enable log tools, also set BUNKERWEB_LOGS_PATH=/var/log/bunkerweb
+      # and add the read-only log mount below.
       # Search service connection (optional)
       - SEARCH_MODE=${SEARCH_MODE:-disabled}
       - SEARCH_API_URL=${SEARCH_API_URL:-https://search-url.example.com}
       - SEARCH_TIMEOUT=${SEARCH_TIMEOUT:-10.0}
     # volumes:
     #   - /var/log/bunkerweb:/var/log/bunkerweb:ro
-    restart: unless-stopped
-    healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8080/health"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-      start_period: 10s
+    restart: unless-stopped # The image's own Python HEALTHCHECK applies (the image has no curl)

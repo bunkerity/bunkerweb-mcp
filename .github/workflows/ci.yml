@@ -114,6 +114,82 @@ jobs:
           upload: ${{ github.event_name == 'pull_request' && 'never' || 'always' }}
           upload-database: ${{ github.event_name != 'pull_request' }}
 
+  # Two builds of the same tree (0.0.1 and 0.0.2) so package-smoke can upgrade one to the other.
+  packages:
+    name: Packages ${{ matrix.version }}
+    needs: quality
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ["0.0.1", "0.0.2"]
+    uses: ./.github/workflows/packages.yml
+    with:
+      version: ${{ matrix.version }}
+      targets: '[{"distro":"ubuntu-noble","arch":"amd64"},{"distro":"rhel-8","arch":"amd64"}]'
+
+  package-smoke:
+    name: Package smoke test (${{ matrix.distro }})
+    needs: packages
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Real systemd on the runner: the unit's hardening is exercised.
+          - distro: ubuntu-noble
+            mode: systemd
+          # RHEL 8 has no systemd in a container: the unit is verified on the runner instead.
+          - distro: rhel-8
+            mode: container
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Download package 0.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pkg-${{ matrix.distro }}-amd64-0.0.1
+          path: pkgs/a
+      - name: Download package 0.0.2
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pkg-${{ matrix.distro }}-amd64-0.0.2
+          path: pkgs/b
+      - name: Verify the unit file with systemd-analyze
+        if: matrix.mode == 'container'
+        run: |
+          unit="$(mktemp -d)/bunkerweb-mcp.service"
+          # The check script is read from the checkout; the unit only needs that path to exist.
+          sed -e 's#@PYTHON@#/usr/bin/python3#' \
+            -e "s#/usr/share/bunkerweb-mcp/bin/bunkerweb-mcp-check#$PWD/packaging/linux/bunkerweb-mcp-check#" \
+            packaging/linux/bunkerweb-mcp.service.in >"$unit"
+          systemd-analyze verify "$unit" 2>&1 | tee verify.log
+          # Other units on the runner may warn; any complaint about this unit fails the job.
+          if grep -F bunkerweb-mcp verify.log; then exit 1; fi
+      - name: Smoke test with systemd
+        if: matrix.mode == 'systemd'
+        run: |
+          set -- pkgs/a/* pkgs/b/*
+          [ "$#" -eq 2 ]
+          sudo bash packaging/linux/smoke-test.sh "$1" "$2" --systemd
+      - name: Smoke test in a container
+        if: matrix.mode == 'container'
+        run: |
+          set -- pkgs/a/* pkgs/b/*
+          [ "$#" -eq 2 ]
+          # The image reference (with its digest) is the one the rhel-8 stage builder uses.
+          image="$(awk '/^FROM / {print $2; exit}' packaging/linux/Dockerfile-rhel-8)"
+          docker run --rm --memory 3g \
+            --volume "$PWD/pkgs:/pkgs:ro" \
+            --volume "$PWD/packaging/linux/smoke-test.sh:/smoke-test.sh:ro" \
+            "$image" bash /smoke-test.sh "/$1" "/$2"
+
   container-arm64:
     name: Container (ARM64)
     permissions:
@@ -147,6 +223,7 @@ jobs:
       - name: Start container
         run: |
           docker run --detach --name bunkerweb-mcp-arm64 --platform linux/arm64 \
+            --env BUNKERWEB_WEBSOCKET_TOKEN=ci-dummy \
             --env SEARCH_MODE=disabled \
             --env MCP_ALLOWED_HOSTS=localhost,localhost:8080,127.0.0.1,127.0.0.1:8080 \
             --publish 8080:8080 local/bunkerweb-mcp:arm64
@@ -238,6 +315,7 @@ jobs:
       - name: Start container
         run: |
           docker run --detach --name bunkerweb-mcp-amd64 --platform linux/amd64 \
+            --env BUNKERWEB_WEBSOCKET_TOKEN=ci-dummy \
             --env SEARCH_MODE=disabled \
             --env MCP_ALLOWED_HOSTS=localhost,localhost:8080,127.0.0.1,127.0.0.1:8080 \
             --publish 8080:8080 local/bunkerweb-mcp:amd64

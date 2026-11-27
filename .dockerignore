@@ -67,7 +67,7 @@ docs/
 .github/
 .gitlab-ci.yml
 
-# Kubernetes manifests (not needed in container)
+# Deployment assets: Grafana and Prometheus config (not needed in container)
 deploy/
 
 # Test files (not needed in production image)

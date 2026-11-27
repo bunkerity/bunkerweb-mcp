@@ -1,0 +1,41 @@
+#!/bin/sh
+# ExecStartPre of bunkerweb-mcp.service. Fails closed: exit 1 unless mcp.env exists, the
+# BunkerWeb API credential is complete and the client token is set. systemd loads mcp.env
+# into the environment before this runs, so the values are checked there and never printed.
+# "--steps" prints the setup steps and exits 0 (the package postinstall uses it).
+
+ENV_FILE=${MCP_ENV_FILE:-/etc/bunkerweb-mcp/mcp.env}
+
+steps() {
+    cat <<'STEPS'
+To finish setting up bunkerweb-mcp:
+  1. Set API_TOKEN in /etc/bunkerweb/api.env, then: systemctl restart bunkerweb-api
+  2. Copy that token into BUNKERWEB_API_TOKEN in /etc/bunkerweb-mcp/mcp.env
+     (or set both BUNKERWEB_BASIC_USERNAME and BUNKERWEB_BASIC_PASSWORD).
+  3. Keep BUNKERWEB_WEBSOCKET_TOKEN in /etc/bunkerweb-mcp/mcp.env non-empty
+     (the installer generates one).
+  4. Start the service: systemctl enable --now bunkerweb-mcp
+For a remote BunkerWeb API, also set BUNKERWEB_BASE_URL and allow this host in the API IP allowlist.
+STEPS
+}
+
+fail() {
+    printf 'bunkerweb-mcp: %s\n' "$1" >&2
+    steps >&2
+    exit 1
+}
+
+if [ "${1:-}" = "--steps" ]; then
+    steps
+    exit 0
+fi
+
+[ -f "$ENV_FILE" ] || fail "$ENV_FILE is missing."
+
+if [ -z "${BUNKERWEB_API_TOKEN:-}" ]; then
+    if [ -z "${BUNKERWEB_BASIC_USERNAME:-}" ] || [ -z "${BUNKERWEB_BASIC_PASSWORD:-}" ]; then
+        fail "no complete BunkerWeb API credential in /etc/bunkerweb-mcp/mcp.env: set BUNKERWEB_API_TOKEN, or both BUNKERWEB_BASIC_USERNAME and BUNKERWEB_BASIC_PASSWORD."
+    fi
+fi
+
+[ -n "${BUNKERWEB_WEBSOCKET_TOKEN:-}" ] || fail "BUNKERWEB_WEBSOCKET_TOKEN is empty in /etc/bunkerweb-mcp/mcp.env."

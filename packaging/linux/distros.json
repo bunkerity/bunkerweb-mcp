@@ -1,0 +1,68 @@
+[
+  {
+    "name": "debian-bookworm",
+    "format": "deb",
+    "python": "python3.11",
+    "dockerfile": "Dockerfile-debian-bookworm"
+  },
+  {
+    "name": "debian-trixie",
+    "format": "deb",
+    "python": "python3.13",
+    "dockerfile": "Dockerfile-debian-trixie"
+  },
+  {
+    "name": "ubuntu-jammy",
+    "format": "deb",
+    "python": "python3.11",
+    "dockerfile": "Dockerfile-ubuntu-jammy"
+  },
+  {
+    "name": "ubuntu-noble",
+    "format": "deb",
+    "python": "python3.12",
+    "dockerfile": "Dockerfile-ubuntu-noble"
+  },
+  {
+    "name": "ubuntu-resolute",
+    "format": "deb",
+    "python": "python3.14",
+    "dockerfile": "Dockerfile-ubuntu-resolute"
+  },
+  {
+    "name": "rhel-8",
+    "format": "rpm",
+    "python": "python3.11",
+    "dockerfile": "Dockerfile-rhel-8"
+  },
+  {
+    "name": "rhel-9",
+    "format": "rpm",
+    "python": "python3.11",
+    "dockerfile": "Dockerfile-rhel-9"
+  },
+  {
+    "name": "rhel-10",
+    "format": "rpm",
+    "python": "python3.12",
+    "dockerfile": "Dockerfile-rhel-10"
+  },
+  {
+    "name": "fedora-43",
+    "format": "rpm",
+    "python": "python3.12",
+    "dockerfile": "Dockerfile-fedora-43"
+  },
+  {
+    "name": "fedora-44",
+    "format": "rpm",
+    "python": "python3.12",
+    "dockerfile": "Dockerfile-fedora-44"
+  },
+  {
+    "name": "fedora-45",
+    "format": "rpm",
+    "python": "python3.12",
+    "dockerfile": "Dockerfile-fedora-45"
+  }
+]

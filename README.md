@@ -6,12 +6,14 @@
 
 <h1 align="center">BunkerWeb MCP Server</h1>
 
+<!-- mcp-name: io.github.bunkerity/bunkerweb-mcp -->
+
 <p align="center">
   Expose the BunkerWeb API to MCP clients through tools, read-only resources, and tool guidance prompts.
 </p>
 
 <p align="center">
-  <img alt="36 API tools, 13 Agent Skills, streamable HTTP and stdio transports." src="docs/assets/stats.svg" width="100%" />
+  <img alt="36 API tools, 13 Agent Skills, streamable HTTP and stdio transports." src="https://raw.githubusercontent.com/bunkerity/bunkerweb-mcp/main/docs/assets/stats.svg" width="100%" />
 </p>
 
 <p align="center">
@@ -44,9 +46,9 @@ The server holds no BunkerWeb state. It turns each tool call into a request to t
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/architecture-dark.svg">
-    <source media="(prefers-color-scheme: light)" srcset="docs/assets/architecture-light.svg">
-    <img alt="Architecture: an MCP client talks to the BunkerWeb MCP server over streamable HTTP or stdio. The server calls the BunkerWeb API over REST. It also reads local logs and calls an optional search service." src="docs/assets/architecture-light.svg" width="100%">
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/bunkerity/bunkerweb-mcp/main/docs/assets/architecture-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/bunkerity/bunkerweb-mcp/main/docs/assets/architecture-light.svg">
+    <img alt="Architecture: an MCP client talks to the BunkerWeb MCP server over streamable HTTP or stdio. The server calls the BunkerWeb API over REST. It also reads local logs and calls an optional search service." src="https://raw.githubusercontent.com/bunkerity/bunkerweb-mcp/main/docs/assets/architecture-light.svg" width="100%">
   </picture>
 </p>
 
@@ -97,6 +99,20 @@ MCP on 8080. The included [.mcp.json](.mcp.json) points Claude Code at this serv
 > editing `.env` does not replace those values. It also disables search and MCP DNS
 > rebinding protection. Use it on a trusted development machine; review credentials,
 > port exposure, and host validation before exposing it to a network.
+
+## Install
+
+Pick the way BunkerWeb runs on your side. [docs/integrations.md](docs/integrations.md) has the
+steps for each.
+
+| Platform | How | Details |
+| --- | --- | --- |
+| Any, stdio client | `uvx bunkerweb-mcp` from PyPI | [Stdio quick start](docs/integrations.md#stdio-quick-start) |
+| Linux (Debian, Ubuntu, RHEL, Fedora) | deb or rpm from the GitHub Release, run as a systemd service | [Linux (deb and rpm)](docs/integrations.md#linux-deb-and-rpm) |
+| Docker | `bunkerity/bunkerweb-mcp` image in your Compose file | [Docker](docs/integrations.md#docker) |
+| Docker autoconf | The same service, without labels | [Docker autoconf](docs/integrations.md#docker-autoconf) |
+| Kubernetes | `bunkerweb-helm` chart with `mcp.enabled: true` | [Kubernetes](docs/integrations.md#kubernetes) |
+| MCP client setup | Claude Code, Claude Desktop, Cursor, VS Code | [Connect a client](docs/integrations.md#connect-a-client) |
 
 ## Connect an MCP client
 

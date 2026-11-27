@@ -63,7 +63,7 @@ services:
     build: .
     container_name: bw-mcp
     ports:
-      - "8080:8080"
+      - "127.0.0.1:8080:8080" # Loopback only: put BunkerWeb or another reverse proxy in front for remote access
     environment:
       BUNKERWEB_BASE_URL: "http://bw-api:8888"
       BUNKERWEB_API_TOKEN: "my-bearer-token-for-mcp"
@@ -71,12 +71,13 @@ services:
       BUNKERWEB_MAX_RETRIES: 3
       # BUNKERWEB_RETRY_BACKOFF_INITIAL: "0.5"
       # BUNKERWEB_RETRY_BACKOFF_MAX: "5.0"
-      BUNKERWEB_WEBSOCKET_TOKEN: ""
+      # Client token for /mcp/, /rpc and /ws: export it or set it in .env before `docker compose up`
+      BUNKERWEB_WEBSOCKET_TOKEN: "${BUNKERWEB_WEBSOCKET_TOKEN:?set BUNKERWEB_WEBSOCKET_TOKEN}"
       BUNKERWEB_LOG_LEVEL: INFO
-      # Runtime log tools require a shared read-only log mount and non-empty token:
+      # Runtime log tools require a shared read-only log mount (and the token above):
       # BUNKERWEB_LOGS_PATH: /var/log/bunkerweb
-      MCP_ENABLE_DNS_REBINDING_PROTECTION: "False"
-      # MCP_ALLOWED_HOSTS: ""
+      # DNS-rebinding protection stays on; add any other Host clients use (and its port) to this list
+      MCP_ALLOWED_HOSTS: "localhost,localhost:8080,127.0.0.1,127.0.0.1:8080,bw-mcp,bw-mcp:8080"
       # MCP_ALLOWED_ORIGINS: ""
       # BunkerWeb Search (not yet published)
       SEARCH_MODE: "disabled"
@@ -84,13 +85,7 @@ services:
       SEARCH_TIMEOUT: "10.0"
     # volumes:
     #   - /var/log/bunkerweb:/var/log/bunkerweb:ro
-    restart: unless-stopped
-    healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8080/health"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-      start_period: 10s
+    restart: unless-stopped # The image's own Python HEALTHCHECK applies (the image has no curl)
     networks:
       - bw-mcp
 

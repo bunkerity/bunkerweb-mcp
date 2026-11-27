@@ -181,17 +181,7 @@ Checks if the server process is running.
 }
 ```
 
-**Kubernetes Configuration:**
-```yaml
-livenessProbe:
-  httpGet:
-    path: /health
-    port: 8080
-  initialDelaySeconds: 10
-  periodSeconds: 30
-  timeoutSeconds: 5
-  failureThreshold: 3
-```
+**Kubernetes:** point the liveness probe at `GET /health` on port 8080. Deploy with the `bunkerweb-helm` chart (`mcp.enabled: true`); see [Kubernetes in docs/integrations.md](integrations.md#kubernetes).
 
 ### Readiness Probe
 
@@ -223,17 +213,7 @@ Checks if the server can handle requests (all dependencies available).
 }
 ```
 
-**Kubernetes Configuration:**
-```yaml
-readinessProbe:
-  httpGet:
-    path: /ready
-    port: 8080
-  initialDelaySeconds: 5
-  periodSeconds: 10
-  timeoutSeconds: 5
-  failureThreshold: 2
-```
+**Kubernetes:** point the readiness probe at `GET /ready` on port 8080. Deploy with the `bunkerweb-helm` chart (`mcp.enabled: true`); see [Kubernetes in docs/integrations.md](integrations.md#kubernetes).
 
 ## Monitoring Stack
 

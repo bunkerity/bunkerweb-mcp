@@ -1,0 +1,13 @@
+# Stage builder for ubuntu-resolute: installs the hashed Python dependencies with this distribution's
+# own Python. No compilers: stage.sh only accepts wheels.
+FROM ubuntu:resolute@sha256:6a06111c3b0a8600feadb270aec771dc239bf407b25625f93f44ab00e11f4d3c AS stage
+
+ENV STAGE_PYTHON=python3.14 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    PIP_NO_CACHE_DIR=1
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates python3.14 python3-pip \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN python3.14 -m pip --version

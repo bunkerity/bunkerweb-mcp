@@ -1,39 +1,147 @@
 name: Release
 
+# A tag push builds and retains every artifact (packages, wheel, sdist, multi-arch image by
+# digest), drafts the Release, then publishes in this order: Docker Hub tags, PyPI, MCP registry.
+# `finalize` verifies everything and only then undrafts. A failed job is re-run from the Actions
+# page; never cut a new tag. After a manual registry publish, run this workflow by hand
+# (workflow_dispatch, input `tag`): only `finalize` runs.
+
 permissions: read-all
 
 on:
   push:
     tags:
       - "v*.*.*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag whose draft Release to verify and publish, for example v0.8.0"
+        required: true
+        type: string
 
 jobs:
   plumber:
+    if: github.event_name == 'push'
     uses: ./.github/workflows/plumber.yml
     permissions:
       contents: read
       security-events: write
       id-token: write
 
-  release:
-    needs: plumber
+  python-dist:
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
-      contents: write
-
+      contents: read
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
           persist-credentials: false
 
-      - name: Get version
-        id: version
+      - name: Set up Python
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.11"
+
+      - name: Install build tools
+        run: python -m pip install --require-hashes --no-deps -r requirements-build.txt
+
+      - name: Build the wheel and the sdist
+        run: uv build --no-build-isolation
+
+      - name: Retain dist
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: python-dist
+          path: dist/
+          if-no-files-found: error
+
+  verify-version:
+    if: github.event_name == 'push'
+    needs: python-dist
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download dist
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: python-dist
+          path: dist
+
+      - name: Tag, code, wheel and server.json agree
+        id: check
+        env:
+          TAG: ${{ github.ref_name }}
         run: |
-          VERSION=${GITHUB_REF#refs/tags/v}
-          echo "version=$VERSION" >> $GITHUB_OUTPUT
-          echo "tag=${GITHUB_REF#refs/tags/}" >> $GITHUB_OUTPUT
+          python3 scripts/check_release_version.py "$TAG" dist
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+
+  packages:
+    if: github.event_name == 'push'
+    needs: verify-version
+    uses: ./.github/workflows/packages.yml
+    permissions:
+      contents: read
+    with:
+      version: ${{ needs.verify-version.outputs.version }}
+
+  attest:
+    if: github.event_name == 'push'
+    needs: [verify-version, packages, python-dist]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - name: Download the packages
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: pkg-*-${{ needs.verify-version.outputs.version }}
+          merge-multiple: true
+          path: assets
+
+      - name: Download dist
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: python-dist
+          path: assets
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            assets/*.deb
+            assets/*.rpm
+            assets/*.whl
+            assets/*.tar.gz
+
+  image-build:
+    if: github.event_name == 'push'
+    needs: [plumber, packages, verify-version]
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Log in to Docker Hub
         uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
@@ -56,51 +164,277 @@ jobs:
           images: bunkerity/bunkerweb-mcp
           tags: |
             type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=semver,pattern={{major}}
-            type=raw,value=latest
 
-      - name: Build and push Docker image
+      # No tag is pushed here: the image is addressed by digest until every check has passed.
+      - name: Build and push by digest
+        id: build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: Dockerfile
           platforms: linux/amd64,linux/arm64
-          push: true
           provenance: true
           sbom: true
-          tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+          outputs: type=image,name=docker.io/bunkerity/bunkerweb-mcp,push-by-digest=true,name-canonical=true,push=true
 
-      - name: Generate changelog
-        id: changelog
+      - name: Check the digest
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
         run: |
-          LAST_TAG=$(git describe --tags --abbrev=0 HEAD^ 2>/dev/null || echo "")
-          if [ -n "$LAST_TAG" ]; then
-            CHANGELOG=$(git log ${LAST_TAG}..HEAD --pretty=format:"- %s" --no-merges)
-          else
-            CHANGELOG=$(git log --pretty=format:"- %s" --no-merges -20)
-          fi
-          echo "changelog<<EOF" >> $GITHUB_OUTPUT
-          echo "$CHANGELOG" >> $GITHUB_OUTPUT
-          echo "EOF" >> $GITHUB_OUTPUT
+          printf '%s\n' "$DIGEST" | grep -Eq '^sha256:[0-9a-f]{64}$'
+          echo "Image digest: $DIGEST" >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Create GitHub Release
+  draft-release:
+    if: github.event_name == 'push'
+    needs: [plumber, verify-version, packages, python-dist, attest, image-build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Download the packages
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: pkg-*-${{ needs.verify-version.outputs.version }}
+          merge-multiple: true
+          path: assets
+
+      - name: Download dist
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: python-dist
+          path: assets
+
+      # Exactly the 22 packages, one wheel and one sdist: nothing else may reach the Release.
+      - name: Check the asset inventory
+        env:
+          VERSION: ${{ needs.verify-version.outputs.version }}
+        run: python3 scripts/verify_release.py --inventory "$VERSION" assets
+
+      - name: Write the checksums and the image digest
+        env:
+          DIGEST: ${{ needs.image-build.outputs.digest }}
+        run: |
+          set -euo pipefail
+          cd assets
+          sha256sum -- *.deb *.rpm *.whl *.tar.gz > SHA256SUMS
+          printf '%s\n' "$DIGEST" > image-digest.txt
+
+      - name: Write the release notes
+        env:
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.verify-version.outputs.version }}
+        run: |
+          set -euo pipefail
+          last=$(git describe --tags --abbrev=0 HEAD^ 2>/dev/null || true)
+          # The backticks below are Markdown, not command substitutions.
+          # shellcheck disable=SC2016
+          {
+            printf '## BunkerWeb MCP Server %s\n\n### Changes\n' "$VERSION"
+            if [ -n "$last" ]; then
+              git log "${last}..HEAD" --pretty=format:'- %s' --no-merges
+            else
+              git log --pretty=format:'- %s' --no-merges -20
+            fi
+            printf '\n\n### Installation\n\n'
+            printf '**Docker:**\n```bash\ndocker pull bunkerity/bunkerweb-mcp:%s\n```\n\n' "$VERSION"
+            printf '**PyPI:**\n```bash\nuvx bunkerweb-mcp@%s\n```\n\n' "$VERSION"
+            printf '**Linux (deb, rpm):** download the package for your distribution and architecture. '
+            printf 'Check it with `SHA256SUMS` and `gh attestation verify <file> --repo bunkerity/bunkerweb-mcp`.\n'
+          } > release-notes.md
+
+      - name: Create the draft Release
         uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3.0.3
         with:
-          tag_name: ${{ steps.version.outputs.tag }}
-          name: Release ${{ steps.version.outputs.version }}
-          body: |
-            ## BunkerWeb MCP Server ${{ steps.version.outputs.version }}
+          tag_name: ${{ github.ref_name }}
+          name: Release ${{ needs.verify-version.outputs.version }}
+          body_path: release-notes.md
+          files: assets/*
+          fail_on_unmatched_files: true
+          draft: true
+          prerelease: ${{ contains(needs.verify-version.outputs.version, '-') }}
 
-            ### Changes
-            ${{ steps.changelog.outputs.changelog }}
+  image-publish:
+    if: github.event_name == 'push'
+    needs: [verify-version, draft-release, image-build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # One tagging run at a time, so two releases never race on the mutable tags.
+    concurrency:
+      group: image-publish
+      cancel-in-progress: false
+    permissions:
+      contents: read
+    steps:
+      # Every git tag is needed to rank this version against the others.
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
 
-            ### Installation
+      - name: Log in to Docker Hub
+        uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
+        with:
+          username: ${{ secrets.DOCKER_USERNAME }}
+          password: ${{ secrets.DOCKER_TOKEN }}
 
-            **Docker:**
-            ```bash
-            docker pull bunkerity/bunkerweb-mcp:${{ steps.version.outputs.version }}
-            ```
-          draft: false
-          prerelease: ${{ contains(steps.version.outputs.version, '-') }}
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      # Re-tags the retained digest; a re-run never rebuilds. The version tag is always set; the
+      # mutable tags only move forward and a pre-release gets only its own (scripts/image_tags.py).
+      - name: Tag the image
+        env:
+          VERSION: ${{ needs.verify-version.outputs.version }}
+        run: |
+          set -euo pipefail
+          names=$(python3 scripts/image_tags.py "$VERSION")
+          tags=()
+          while IFS= read -r name; do
+            tags+=(--tag "docker.io/bunkerity/bunkerweb-mcp:${name}")
+          done <<< "$names"
+          docker buildx imagetools create "${tags[@]}" \
+            docker.io/bunkerity/bunkerweb-mcp@${{ needs.image-build.outputs.digest }}
+
+  pypi:
+    if: github.event_name == 'push'
+    needs: image-publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: pypi
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Download dist
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: python-dist
+          path: dist
+
+      - name: Publish to PyPI
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          packages-dir: dist/
+          skip-existing: true
+
+  pypi-verify:
+    if: github.event_name == 'push'
+    needs: [verify-version, pypi]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download dist
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: python-dist
+          path: dist
+
+      # skip-existing hides a file that was published earlier from a different build.
+      - name: PyPI serves exactly the retained files
+        env:
+          VERSION: ${{ needs.verify-version.outputs.version }}
+        run: python3 scripts/check_pypi_digests.py "$VERSION" dist
+
+  registry:
+    if: github.event_name == 'push'
+    needs: pypi-verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # v1.8.9 (2026-11-10), asset mcp-publisher_linux_amd64.tar.gz of
+      # github.com/modelcontextprotocol/registry; the SHA-256 is the one in the release's
+      # registry_1.8.9_checksums.txt.
+      - name: Install mcp-publisher
+        env:
+          PUBLISHER_VERSION: v1.8.9
+          PUBLISHER_SHA256: 4d527ca8f1ced0394c962dc925c2a4a4addef441cbefd62501c875e9481823a8
+        run: |
+          set -euo pipefail
+          curl -fsSL --proto '=https' --tlsv1.2 -o mcp-publisher.tar.gz \
+            "https://github.com/modelcontextprotocol/registry/releases/download/${PUBLISHER_VERSION}/mcp-publisher_linux_amd64.tar.gz"
+          echo "${PUBLISHER_SHA256}  mcp-publisher.tar.gz" | sha256sum -c -
+          tar -xzf mcp-publisher.tar.gz mcp-publisher
+
+      - name: Log in with GitHub OIDC
+        run: ./mcp-publisher login github-oidc
+
+      - name: Publish server.json
+        run: ./mcp-publisher publish
+
+  finalize:
+    if: always() && ((github.event_name == 'push' && needs.registry.result == 'success') || github.event_name == 'workflow_dispatch')
+    needs: registry
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+      attestations: read
+    env:
+      TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Check the tag
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+[0-9A-Za-z.+-]*$ ]] || { echo "bad tag: $TAG" >&2; exit 1; }
+
+      - name: Checkout the tag
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
+          persist-credentials: false
+
+      # `gh release` commands cannot find a draft by tag, so the draft is found by listing.
+      - name: Download the draft's assets
+        run: |
+          set -euo pipefail
+          ids=$(gh api --paginate "repos/${GITHUB_REPOSITORY}/releases" \
+            --jq '.[] | select(.draft and .tag_name == env.TAG) | .id')
+          if [ "$(printf '%s\n' "$ids" | grep -c .)" -ne 1 ]; then
+            echo "expected exactly one draft Release for $TAG, got: ${ids:-none}" >&2
+            exit 1
+          fi
+          echo "RELEASE_ID=$ids" >> "$GITHUB_ENV"
+          mkdir draft
+          gh api "repos/${GITHUB_REPOSITORY}/releases/${ids}" --jq '.assets[] | [.id, .name] | @tsv' |
+            while IFS=$'\t' read -r asset_id name; do
+              case "$name" in '' | */*) echo "bad asset name: $name" >&2; exit 1 ;; esac
+              gh api -H 'Accept: application/octet-stream' \
+                "repos/${GITHUB_REPOSITORY}/releases/assets/${asset_id}" > "draft/${name}"
+            done
+
+      - name: Verify the packages, image, PyPI and registry
+        run: |
+          set -euo pipefail
+          digest=$(tr -d '[:space:]' < draft/image-digest.txt)
+          python3 scripts/verify_release.py "$TAG" "$digest" draft
+
+      - name: Undraft the Release
+        run: |
+          set -euo pipefail
+          draft=$(gh api -X PATCH "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" \
+            -F draft=false --jq '.draft')
+          [ "$draft" = false ]

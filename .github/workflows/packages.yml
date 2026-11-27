@@ -1,0 +1,158 @@
+name: Packages
+
+# Builds the deb and rpm packages. Reusable: ci.yml calls it for the smoke test and release.yml
+# for the release. Each (distribution, architecture) target is staged with that distribution's
+# own Python (packaging/linux/Dockerfile-<name>), then packed by the pinned fpm image.
+#
+# Inputs:
+#   version  package version, metadata only (the code is the wheel built from the checkout)
+#   targets  JSON list of {"distro": "...", "arch": "amd64|arm64"}; empty builds the whole
+#            matrix of packaging/linux/distros.json for both architectures
+#
+# Output: one artifact per target named pkg-<distro>-<arch>-<version> holding the package file.
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: Package version, for example 0.7.0 or 0.0.1
+        type: string
+        required: true
+      targets:
+        description: 'JSON list of {"distro", "arch"}; empty means every distribution and architecture'
+        type: string
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    name: Plan targets
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.matrix.outputs.matrix }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the target matrix
+        id: matrix
+        env:
+          TARGETS: ${{ inputs.targets }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json
+          import os
+          import re
+          import sys
+
+          if not re.fullmatch(r"[0-9A-Za-z.+~]+", os.environ["VERSION"]):
+              sys.exit(f"invalid package version {os.environ['VERSION']!r}")
+          with open("packaging/linux/distros.json", encoding="utf-8") as handle:
+              distros = {entry["name"]: entry for entry in json.load(handle)}
+          runners = {"amd64": "ubuntu-24.04", "arm64": "ubuntu-24.04-arm"}
+          raw = os.environ["TARGETS"].strip()
+          if raw:
+              wanted = json.loads(raw)
+          else:
+              wanted = [{"distro": name, "arch": arch} for name in distros for arch in runners]
+          include = []
+          for target in wanted:
+              if set(target) != {"distro", "arch"}:
+                  sys.exit(f"bad target {target!r}")
+              if target["distro"] not in distros or target["arch"] not in runners:
+                  sys.exit(f"unknown target {target!r}")
+              include.append(
+                  {
+                      "distro": target["distro"],
+                      "arch": target["arch"],
+                      "runner": runners[target["arch"]],
+                      "dockerfile": distros[target["distro"]]["dockerfile"],
+                  }
+              )
+          if not include:
+              sys.exit("no targets")
+          print("matrix=" + json.dumps({"include": include}, separators=(",", ":")))
+          PY
+
+  wheel:
+    name: Build the wheel
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.11"
+      - name: Build the wheel with the hashed build tools
+        run: |
+          python -m pip install --require-hashes --no-deps -r requirements-build.txt
+          uv build --wheel --no-build-isolation --out-dir dist
+      - name: Upload the wheel
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: wheel-${{ inputs.version }}
+          path: dist/*.whl
+          if-no-files-found: error
+
+  build:
+    name: ${{ matrix.distro }} ${{ matrix.arch }}
+    permissions:
+      contents: read
+    needs: [plan, wheel]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Download the wheel
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: wheel-${{ inputs.version }}
+          path: dist
+      - name: Stage the dependencies with the distribution's Python
+        env:
+          DISTRO: ${{ matrix.distro }}
+          ARCH: ${{ matrix.arch }}
+          DOCKERFILE: ${{ matrix.dockerfile }}
+        run: |
+          docker build --file "packaging/linux/$DOCKERFILE" --tag "bwmcp-stage:$DISTRO" packaging/linux
+          docker run --rm --user "$(id -u):$(id -g)" --env HOME=/tmp \
+            --volume "$PWD:/src" --workdir /src "bwmcp-stage:$DISTRO" \
+            sh packaging/linux/stage.sh "$DISTRO" "$ARCH"
+      - name: Build the package with fpm
+        env:
+          DISTRO: ${{ matrix.distro }}
+          ARCH: ${{ matrix.arch }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          docker build --file packaging/linux/Dockerfile-fpm --tag bwmcp-fpm packaging/linux
+          docker run --rm --user "$(id -u):$(id -g)" --env HOME=/tmp \
+            --volume "$PWD:/src" --workdir /src bwmcp-fpm \
+            sh packaging/linux/package.sh "$DISTRO" "$ARCH" "$VERSION"
+          test "$(find dist/linux -type f | wc -l)" -eq 1
+          sha256sum dist/linux/*
+      - name: Upload the package
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pkg-${{ matrix.distro }}-${{ matrix.arch }}-${{ inputs.version }}
+          path: dist/linux/*
+          if-no-files-found: error

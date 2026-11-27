@@ -1,0 +1,13 @@
+# Stage builder for rhel-10: installs the hashed Python dependencies with this distribution's
+# own Python. No compilers: stage.sh only accepts wheels.
+FROM redhat/ubi10:10.2@sha256:0e8ccad7d35f5fd756f4f2202f018b8d3c3e8bb9af8e627d874239381a00ab41 AS stage
+
+ENV STAGE_PYTHON=python3.12 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    PIP_NO_CACHE_DIR=1
+
+RUN dnf install -y --setopt=install_weak_deps=False python3.12 \
+    && python3.12 -m ensurepip \
+    && dnf clean all
+
+RUN python3.12 -m pip --version

@@ -1,0 +1,37 @@
+# Packaging image: turns a stage tree (stage.sh) into a deb or an rpm with fpm.
+# Build with the packaging/linux directory as context:
+#   docker build -f packaging/linux/Dockerfile-fpm -t bunkerweb-mcp-fpm packaging/linux
+#
+# Pins: the base image by digest, Bundler by version and SHA-256 (rubygems.org API `sha`
+# field, re-checked with `sha256sum` on the downloaded .gem), and fpm plus every gem it needs
+# through fpm/Gemfile.lock with its CHECKSUMS section.
+#
+# Refresh fpm/Gemfile.lock (needed whenever fpm/Gemfile or BUNDLER_VERSION changes):
+#   docker build --target base -f packaging/linux/Dockerfile-fpm -t bunkerweb-mcp-fpm-base packaging/linux
+#   docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD/packaging/linux/fpm:/work" -w /work \
+#     bunkerweb-mcp-fpm-base bundle lock --add-checksums \
+#     --add-platform ruby --add-platform x86_64-linux --add-platform aarch64-linux
+FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS base
+
+ARG BUNDLER_VERSION=4.0.24
+ARG BUNDLER_SHA256=16ca64e20816a0cf151a948fb141d788602996d2b4d73577b74388fe84fa98bc
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates curl dpkg-dev rpm ruby \
+    && rm -rf /var/lib/apt/lists/*
+
+# Bundler has no gem dependencies, so one checked .gem installed --local is the whole bootstrap.
+RUN curl --proto '=https' --tlsv1.2 -fsSL -o /tmp/bundler.gem \
+        "https://rubygems.org/downloads/bundler-${BUNDLER_VERSION}.gem" \
+    && echo "${BUNDLER_SHA256}  /tmp/bundler.gem" | sha256sum -c - \
+    && gem install --local --no-document /tmp/bundler.gem \
+    && rm /tmp/bundler.gem
+
+FROM base AS fpm
+
+COPY fpm/Gemfile fpm/Gemfile.lock /opt/fpm/
+ENV BUNDLE_GEMFILE=/opt/fpm/Gemfile \
+    BUNDLE_FROZEN=true
+RUN bundle install --no-cache
+
+RUN bundle exec fpm --version

@@ -147,6 +147,52 @@ verification commands, and note configuration or ADR changes. Include screenshot
 dashboards or n8n workflows change. `pre-commit run --all-files` checks YAML/TOML, file
 hygiene, and Ruff.
 
+### Releasing
+
+A release is a version bump, green CI on that commit (`release.yml` runs no tests), then an
+annotated tag `v<version>`. The tag push runs `.github/workflows/release.yml`.
+
+1. **Bump the version in two files.** `__version__` in `src/bunkerweb_mcp/__init__.py`, and in
+   `server.json` the top-level `version`, each `packages[].version` and the tag of the `oci`
+   `identifier`. `scripts/check_release_version.py` fails the run before anything is published
+   unless the tag, `__version__`, the built wheel's `METADATA` and every `server.json` field agree.
+2. **The workflow builds and retains everything first.** `python-dist` (wheel and sdist),
+   `packages.yml` (the 22 deb and rpm files), and `image-build` (the multi-arch image, pushed by
+   digest with no tag). `attest` signs the packages and Python files, and `draft-release` first
+   checks that its assets are exactly the 22 packages, one wheel and one sdist (anything else
+   fails the job), then creates a **draft** Release holding them, `SHA256SUMS` and
+   `image-digest.txt`.
+3. **Then it publishes, each step after the one before:** `image-publish` tags the retained digest.
+   It runs one at a time (`concurrency`, no cancel), and `scripts/image_tags.py` decides the tags
+   from the repository's git tags: `<version>` always, `<major>.<minor>` only when this is the
+   highest stable `vX.Y.Z` in its minor, `<major>` only when it is the highest in its major,
+   `latest` only when it is the highest overall, so re-running an old release never moves them
+   back. A pre-release gets only its own tag. Then `pypi` uploads with `skip-existing`,
+   `pypi-verify` checks PyPI serves exactly the retained wheel and sdist, `registry` publishes
+   `server.json` with a pinned `mcp-publisher`.
+4. **`finalize` undrafts last.** It downloads the draft's assets and runs
+   `scripts/verify_release.py`: the draft holds exactly the 22 packages, wheel, sdist,
+   `SHA256SUMS` and `image-digest.txt`, and `SHA256SUMS` lists exactly the 22 packages, wheel and
+   sdist; every attestation comes from `release.yml` on `refs/tags/<tag>`; the image tag matches
+   `image-digest.txt`; PyPI and the registry serve this version. A failed check leaves the Release
+   a draft.
+
+A failed job is re-run from the Actions page ("Re-run failed jobs"), never fixed by cutting a new
+tag: the image is re-tagged from the retained digest and never rebuilt, and PyPI files that differ
+from the retained build fail `pypi-verify` before the registry. Cut a patch tag only when an
+artifact itself is wrong.
+
+If the `registry` job cannot log in with GitHub OIDC for the `bunkerity` namespace, publish by hand
+and resume. On a workstation, run `mcp-publisher login github --token <TOKEN>` with an
+organisation owner's personal access token (classic `read:org`, or fine-grained `Members: read` on
+`bunkerity`), then `mcp-publisher publish` from the repository root. Keep the token on the
+workstation. A bare `mcp-publisher login github` grants only the personal namespace. Then run the
+Release workflow by hand (Actions, "Run workflow", input `tag`, for example `v0.8.0`): on that
+event only `finalize` runs, verifies the draft, and undrafts it.
+
+PyPI needs a trusted publisher for workflow `release.yml` and environment `pypi`; the repository
+needs a `pypi` environment.
+
 ## Security & Configuration
 
 Copy `.env.example` to `.env`; never commit tokens, passwords, or real endpoint

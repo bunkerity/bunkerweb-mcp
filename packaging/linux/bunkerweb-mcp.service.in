@@ -1,0 +1,47 @@
+[Unit]
+Description=BunkerWeb MCP server
+Documentation=https://github.com/bunkerity/bunkerweb-mcp
+After=network.target
+
+[Service]
+Type=simple
+User=bunkerweb-mcp
+Group=bunkerweb-mcp
+WorkingDirectory=/usr/share/bunkerweb-mcp
+# Secure defaults. EnvironmentFile= values override Environment= ones, so mcp.env only
+# needs what the operator changes. A port change means changing MCP_ALLOWED_HOSTS too.
+Environment=PYTHONPATH=/usr/share/bunkerweb-mcp/lib
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=MCP_HOST=127.0.0.1
+Environment=MCP_PORT=8080
+Environment=MCP_READ_ONLY=true
+Environment=SEARCH_MODE=disabled
+Environment=MCP_ALLOWED_HOSTS=localhost,localhost:8080,127.0.0.1,127.0.0.1:8080
+EnvironmentFile=-/etc/bunkerweb-mcp/mcp.env
+# Fails closed unless mcp.env exists and the credentials below are set.
+ExecStartPre=/usr/share/bunkerweb-mcp/bin/bunkerweb-mcp-check
+ExecStart=@PYTHON@ -m uvicorn bunkerweb_mcp.main:app --host ${MCP_HOST} --port ${MCP_PORT}
+Restart=on-failure
+RestartSec=5
+
+# Hardening. Only options that systemd 239 (RHEL 8) knows, so no unit-file warnings there.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+UMask=0077
+# ProtectSystem=strict already makes the whole tree read-only; this documents the log mount.
+ReadOnlyPaths=-/var/log/bunkerweb
+
+[Install]
+WantedBy=multi-user.target

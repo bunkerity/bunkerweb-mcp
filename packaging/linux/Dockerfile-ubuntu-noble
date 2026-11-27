@@ -1,0 +1,13 @@
+# Stage builder for ubuntu-noble: installs the hashed Python dependencies with this distribution's
+# own Python. No compilers: stage.sh only accepts wheels.
+FROM ubuntu:noble@sha256:fe81560990fae86dc4743202b2cb4d3df98d0bcf949173cecef15ce1127ef852 AS stage
+
+ENV STAGE_PYTHON=python3.12 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    PIP_NO_CACHE_DIR=1
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates python3.12 python3-pip \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN python3.12 -m pip --version

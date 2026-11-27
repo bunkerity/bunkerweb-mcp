@@ -205,14 +205,17 @@ export MCP_ALLOWED_HOSTS="$(hostname),$(hostname):8080,localhost,127.0.0.1"
 
 ### Kubernetes Deployment
 
-```yaml
-apiVersion: v1
-kind: ConfigMap
-metadata:
-  name: mcp-config
-data:
-  MCP_ALLOWED_HOSTS: "mcp.example.com,mcp.example.com:443,mcp-bunkerweb,mcp-bunkerweb.default.svc.cluster.local,mcp-bunkerweb.default.svc.cluster.local:8080"
-```
+Deploy the server with the `bunkerweb-helm` chart (`mcp.enabled: true`); see
+[Kubernetes in docs/integrations.md](integrations.md#kubernetes). Set `mcp.config.allowedHosts`
+(the chart's value for `MCP_ALLOWED_HOSTS`) to the public host, the Service name and its
+`<service>.<namespace>.svc.cluster.local` form, each with and without the port.
+
+Keep these rules on a cluster:
+
+- Keep `BUNKERWEB_API_TOKEN`, the Basic credentials and `BUNKERWEB_WEBSOCKET_TOKEN` in a
+  Kubernetes Secret, never in the values file or in git.
+- Add a NetworkPolicy that lets only the clients you trust reach the MCP port, and lets the pod
+  reach the BunkerWeb API only. The server has no per-client roles.
 
 ### Environment-Based Configuration
 

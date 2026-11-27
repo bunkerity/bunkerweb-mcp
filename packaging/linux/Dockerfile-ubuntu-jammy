@@ -1,0 +1,13 @@
+# Stage builder for ubuntu-jammy: installs the hashed Python dependencies with this distribution's
+# own Python. No compilers: stage.sh only accepts wheels.
+FROM ubuntu:jammy@sha256:076e7bf82319619f28dd0aa9c02ab34b055ad37100395b4f49a2ffba04fb5e11 AS stage
+
+ENV STAGE_PYTHON=python3.11 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    PIP_NO_CACHE_DIR=1
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates python3.11 python3-pip python3.11-venv \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN python3.11 -m pip --version

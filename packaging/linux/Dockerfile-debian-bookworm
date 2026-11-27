@@ -1,0 +1,13 @@
+# Stage builder for debian-bookworm: installs the hashed Python dependencies with this distribution's
+# own Python. No compilers: stage.sh only accepts wheels.
+FROM debian:bookworm-slim@sha256:734a72b3d6142a71993b4bc580ca01d8ca687f77a2c422d96a961d3376b179bc AS stage
+
+ENV STAGE_PYTHON=python3.11 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    PIP_NO_CACHE_DIR=1
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates python3.11 python3-pip \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN python3.11 -m pip --version

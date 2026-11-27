@@ -1,0 +1,13 @@
+# Stage builder for fedora-43: installs the hashed Python dependencies with this distribution's
+# own Python. No compilers: stage.sh only accepts wheels.
+FROM fedora:43@sha256:f01112b9a1f1d0504ad962d9adfa401425033f8ab067e0a821904ebdde5b8ca5 AS stage
+
+ENV STAGE_PYTHON=python3.12 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    PIP_NO_CACHE_DIR=1
+
+RUN dnf install -y --setopt=install_weak_deps=False python3.12 \
+    && python3.12 -m ensurepip \
+    && dnf clean all
+
+RUN python3.12 -m pip --version
