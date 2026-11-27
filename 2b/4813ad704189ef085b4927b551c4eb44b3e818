@@ -1,0 +1,355 @@
+packaging/linux/Dockerfile-rhel-9
+  s_193678354e2796::t_7ff7523e90baf1 1-13
+docs/security.md
+  s_ee67a9b56c4fd9::t_792e0c6c8834f2 208-210
+  s_00601a2b8f0d0f::t_9566e15250443d 211-218
+packaging/linux/Dockerfile-fedora-44
+  s_193678354e2796::t_7ff7523e90baf1 1-13
+docker-compose-mcp-only.yml
+  s_c1f71da62a7cf2::t_2c724b7bdc5354 24
+  s_c1f71da62a7cf2::t_9ad14041d78388 9,12-17
+packaging/linux/scripts/preremove.sh
+  s_193678354e2796::t_ecd8a2d2bc4bcf 1-14
+packaging/linux/Dockerfile-debian-trixie
+  s_193678354e2796::t_7ff7523e90baf1 1-13
+packaging/linux/smoke-test.sh
+  s_574c9e4b32f8bc::t_8137a9389df937 1-68,70,72-311,316-380,382-410
+  s_574c9e4b32f8bc::t_82155b76d1d67a 312-315
+  s_574c9e4b32f8bc::t_ca4385b98a3e60 381
+  s_574c9e4b32f8bc::t_1ce8e6438b67e1 69,71
+scripts/verify_release.py
+  s_f71c6034431920::t_a4adf25cd6c5bf 35,92-97,100-110
+  s_a17d541362ce1d::t_66bda6d3e90c40 1-4,6-34,37-59,73-75,77,79-81,88-91,98-99,114-122,125-136,139-182,198-206,208-213,215-228
+  s_e4a10eb2bc0618::t_80e1c9b676c92e 36
+  s_e4a10eb2bc0618::t_aefd8cdd0023f6 111-113
+  s_e4a10eb2bc0618::t_e23b9e795ca873 123-124
+  s_e4a10eb2bc0618::t_8d1e0c0c2a7e0d 183-197
+  s_e4a10eb2bc0618::t_01abca33ea5707 207
+  s_e4a10eb2bc0618::t_e64d6868ea6166 5
+  s_e4a10eb2bc0618::t_d4af28b9cb5f2e 214
+  s_e4a10eb2bc0618::t_7f9b65a7136047 137-138
+  s_e4a10eb2bc0618::t_a181f43a85f7b7 60-69,71-72,78,82-87
+  s_e4a10eb2bc0618::t_2cc6d2303adf4f 70
+  s_f71c6034431920::t_413a91653ab556 76
+docs/adr/0008-standalone-linux-packages.md
+  s_8811792e7280df::t_fffceb5d717d98 18-21
+  s_8811792e7280df::t_fb84ed3888c100 152
+  s_8811792e7280df::t_70a700865ac7ee 1-17,22-69,72-151,153-157
+  s_8811792e7280df::t_66a1b7cb6821eb 70-71
+tests/test_deploy_config.py
+  s_c1f71da62a7cf2::t_02a3b4b2931fea 1-51
+server.json
+  s_8ea3c946cb3786::t_03ade30b46eac2 45-46,48-55
+  s_ba1c196a40f3b8::t_98f31b172e08f9 41-44,47,56-57
+  s_40653f02aaf111::t_628fdaecaf4f0c 1-40,58-81,83-99
+  s_6cff841a27b9bd::t_49d5ea58ec74c0 82
+.github/workflows/packages.yml
+  s_574c9e4b32f8bc::t_6ab772d17264d2 1-158
+packaging/linux/Dockerfile-ubuntu-resolute
+  s_193678354e2796::t_7ff7523e90baf1 1-13
+packaging/linux/scripts/postremove.sh
+  s_33d10ddd59ac80::t_0a02d014e03a0d 3-4,9,12-14,21-27,29-40,42,44-45,48-51,56,60,81-82,89
+  s_193678354e2796::t_3646b3ce8a5166 1-2,5-8,10-11,83-88,98-100
+  s_f71c6034431920::t_a4adf25cd6c5bf 15-20,28,41,43,47,59,90-92,97
+  s_1b78a6b1f66d51::t_5539608988bc6f 96
+  s_f71c6034431920::t_9c45488b7d8ebe 46
+  s_7640edb14d6380::t_c6f0a995d88daa 52-55,57-58,61-80,93-95
+scripts/check_pypi_digests.py
+  s_a17d541362ce1d::t_1cf433a56a5b9a 1-5,8-66,69-96
+  s_e4a10eb2bc0618::t_d65e04dfb4b876 6-7
+  s_e4a10eb2bc0618::t_db3e048ab25fa7 67-68
+packaging/linux/Dockerfile-fedora-45
+  s_193678354e2796::t_7ff7523e90baf1 1-13
+docs/integrations.md
+  s_6cff841a27b9bd::t_2cd631b7baaa0b 252-258
+  s_43155db862d1b0::t_efbe2a93ce75bf 32
+  s_8811792e7280df::t_7721319c45013e 1-28,30-31,33-183,187-192,194-195,199-206,216-251,259-348,351-482
+  s_43155db862d1b0::t_c562f96bb33123 29
+  s_1b78a6b1f66d51::t_aa5d61181d5cde 211-212
+  s_43155db862d1b0::t_ae89db7339ed2e 196
+  s_ba1c196a40f3b8::t_3e21d9adf9f85c 184-186,349-350
+  s_8811792e7280df::t_4732d69bbf63f1 193
+  s_8ea3c946cb3786::t_16e2b7ae834e72 197-198
+  s_f71c6034431920::t_9c45488b7d8ebe 207,213-215
+  s_7640edb14d6380::t_e374be478cdd53 208-210
+packaging/linux/mcp.env.template
+  s_193678354e2796::t_aac08513977e83 1-33
+.dockerignore
+  s_ee67a9b56c4fd9::t_792e0c6c8834f2 70
+packaging/linux/fpm/Gemfile
+  s_193678354e2796::t_4f8b2c972de96a 1-3
+scripts/check_release_version.py
+  s_a17d541362ce1d::t_982c2ac825fa73 1-80
+packaging/linux/package.sh
+  s_193678354e2796::t_b9f0138e5a38db 81
+  s_574c9e4b32f8bc::t_41273b7a888a1c 90-93
+  s_193678354e2796::t_d7237eeabd672d 1-80,82-89,94-98
+tests/test_server_json.py
+  s_ba1c196a40f3b8::t_98f31b172e08f9 66-68
+  s_ba1c196a40f3b8::t_80d203408057ba 88-94,107-108
+  s_8ea3c946cb3786::t_f39d45dc65bdaf 95-106
+  s_40653f02aaf111::t_80225488355d20 1-65,69-87,109-133
+tests/test_release_workflow.py
+  s_a17d541362ce1d::t_e171a0e05fcb7f 1-23,25-30,32-47,49-179
+  s_e4a10eb2bc0618::t_ee1ec8867a93f2 180-208
+  s_a17d541362ce1d::t_9ca82c309812f8 24,31,48
+AGENTS.md
+  s_a17d541362ce1d::t_091644e0c3b865 162,167-184
+  s_e4a10eb2bc0618::t_4fdfd65d706c62 150-161,163-166
+  s_00601a2b8f0d0f::t_985723dcafe51f 185-195
+scripts/smoke_stdio.py
+  s_40653f02aaf111::t_1aa5d02b54d58e 1-53
+packaging/linux/Dockerfile-ubuntu-jammy
+  s_193678354e2796::t_7ff7523e90baf1 1-13
+tests/data/server.schema.2025-12-11.json
+  s_40653f02aaf111::t_dfd533d6d4b740 1-577
+packaging/linux/bunkerweb-mcp-check
+  s_193678354e2796::t_65e58e4172f9c2 1-41
+packaging/linux/Dockerfile-fedora-43
+  s_193678354e2796::t_7ff7523e90baf1 1-13
+packaging/linux/Dockerfile-rhel-8
+  s_193678354e2796::t_7ff7523e90baf1 1-13
+packaging/linux/stage.sh
+  s_193678354e2796::t_8d4f8f32cc35e6 51
+  s_193678354e2796::t_bf039de6ac3763 1-29,32-44,46-50,52-53
+  s_193678354e2796::t_aa18b932ce5b26 30-31
+  s_193678354e2796::t_63fd3088c8862c 45
+packaging/linux/distros.json
+  s_193678354e2796::t_7ff7523e90baf1 1-68
+tests/test_release_scripts.py
+  s_a17d541362ce1d::t_44e4f819ac0d4d 1-237,239-308,310,312-319,323-354,357-441,467-473
+  s_574c9e4b32f8bc::t_65ac1f2767497c 238,311
+  s_f71c6034431920::t_644a4d016a70c4 442-466
+  s_e4a10eb2bc0618::t_ee1ec8867a93f2 309,320-322,355-356,474-627
+packaging/linux/Dockerfile-ubuntu-noble
+  s_193678354e2796::t_7ff7523e90baf1 1-13
+packaging/linux/scripts/postinstall.sh
+  s_574c9e4b32f8bc::t_289ea24b6a7f49 4
+  s_574c9e4b32f8bc::t_370411e8611be5 78-79
+  s_193678354e2796::t_1f36eda540c4c8 46-49
+  s_193678354e2796::t_3e524b0f19d2fd 1-2,5-45,50-65,80-83
+  s_574c9e4b32f8bc::t_2a00bd3c72d701 77
+  s_a17d541362ce1d::t_c21c6eee8c0072 3,66-76
+docs/adr/README.md
+  s_8811792e7280df::t_ed1b461b0535a0 31
+packaging/linux/bunkerweb-mcp.service.in
+  s_193678354e2796::t_3bf7edd463dac9 45-47
+  s_193678354e2796::t_58703deb0694e2 1-44
+README.md
+  s_40653f02aaf111::t_95ff708cafc6f2 9-10,16,49-51
+  s_8811792e7280df::t_e98486031f2cb1 103-114
+  s_ba1c196a40f3b8::t_109fcf72dcba6d 115-116
+scripts/image_tags.py
+  s_e4a10eb2bc0618::t_65542ca8462c8e 1-64
+packaging/linux/Dockerfile-debian-bookworm
+  s_193678354e2796::t_7ff7523e90baf1 1-13
+packaging/linux/Dockerfile-fpm
+  s_193678354e2796::t_4f8b2c972de96a 1-37
+packaging/linux/scripts/preinstall.sh
+  s_193678354e2796::t_f698dc78044a68 1-4
+docs/OBSERVABILITY.md
+  s_ee67a9b56c4fd9::t_fe0006b628517b 184,216
+tests/test_linux_packaging.py
+  s_193678354e2796::t_10351510bfa747 61-63,110-112,649-651
+  s_1b78a6b1f66d51::t_b966a976ee8852 625-627
+  s_574c9e4b32f8bc::t_031c6e6e5854e9 248-250
+  s_193678354e2796::t_b4df0bebe113bf 336-337
+  s_f71c6034431920::t_644a4d016a70c4 470-473,478-493,543-545,548,551-552,554,809,818,822
+  s_193678354e2796::t_167623938c41c1 66
+  s_ce37eae6585c9b::t_bef525640b2e16 608-624,628-631
+  s_33d10ddd59ac80::t_4f777fffd640a1 254,256-266,286-290
+  s_193678354e2796::t_d3063121e1a23c 136
+  s_33d10ddd59ac80::t_a45d1b33bd44fc 441-469,474-477,494-508,510-542,546-547,549-550,557-558
+  s_574c9e4b32f8bc::t_278752ef9eb522 282
+  s_7640edb14d6380::t_5c48c92d1e7b82 559-607
+  s_574c9e4b32f8bc::t_91bd6949765817 410
+  s_574c9e4b32f8bc::t_c93a6f6398dd6f 687,690-696
+  s_193678354e2796::t_e6c4c1688a2a2c 1-60,64-65,67-109,113-135,137-138,142-247,251-253,255,267-281,283-285,291-335,338-371,417-440,632-648,652-686,688-689,697-704,707-734,745,754,756,758-759,772
+  s_193678354e2796::t_b213f9509fc5df 139-141
+  s_7640edb14d6380::t_f7ccbf23de7687 553,555-556
+  s_574c9e4b32f8bc::t_687c34ce6b9aaa 372-409,411-416
+  s_574c9e4b32f8bc::t_208a053c90f5f0 705-706
+  s_13e7085f570d20::t_b4828bfb1a5343 509,735-744,746-753,755,757,760-771,773-808,810-817,819-821,823-838
+packaging/linux/Dockerfile-rhel-10
+  s_193678354e2796::t_7ff7523e90baf1 1-13
+docker-compose.yml
+  s_c1f71da62a7cf2::t_ff0c10079057d2 66
+  s_c1f71da62a7cf2::t_dd6d405bf79e18 88
+  s_c1f71da62a7cf2::t_836b481f772e1b 74-75,77,79-80
+.github/workflows/ci.yml
+  s_574c9e4b32f8bc::t_7bf7842ee59a26 117-173,175-192
+  s_574c9e4b32f8bc::t_2b79e91e025442 226
+  s_574c9e4b32f8bc::t_915facd57cc1fa 174
+  s_574c9e4b32f8bc::t_05fc2d51e39c7b 318
+.github/workflows/release.yml
+  s_a17d541362ce1d::t_06c55a27da82d8 248,389
+  s_e4a10eb2bc0618::t_63058f4625fceb 237-238
+  s_a17d541362ce1d::t_45fa82d92c0e66 3-8,15-20,24,31-32,34,36-41,43-69,76-85,87-144,168-170,179,181-183,185-186,188-214,221-236,239-247,249-253,256-262,264-268,273-275,283-291,294-298,304-383,385-386,388,390-440
+  s_e4a10eb2bc0618::t_7e95bb5f76c596 269-272,276-282,292-293,300-302
+  s_e4a10eb2bc0618::t_bdbbdaea813bfa 299,303
+  s_e4a10eb2bc0618::t_73824d65889530 215-220
+Dockerfile
+  s_40653f02aaf111::t_95ff708cafc6f2 26-27
+packaging/linux/fpm/Gemfile.lock
+  s_193678354e2796::t_efc53f1c98f2cc 1-53
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "2b4813ad704189ef085b4927b551c4eb44b3e818",
+  "prompts": {},
+  "sessions": {
+    "s_00601a2b8f0d0f": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d0013df3-1e60-44ab-887d-0090809aa69a",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "TheophileDiot <tdiot@bunkerity.com>"
+    },
+    "s_13e7085f570d20": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "31e5adda-ae15-47d8-a736-be8907323a9f",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "TheophileDiot <tdiot@bunkerity.com>"
+    },
+    "s_193678354e2796": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "9d3f2d8d-2762-4de2-8dab-c15051c9d825",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "TheophileDiot <tdiot@bunkerity.com>"
+    },
+    "s_1b78a6b1f66d51": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "784feb6e-7031-4aca-981e-b0dc26e5fa5b",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "TheophileDiot <tdiot@bunkerity.com>"
+    },
+    "s_33d10ddd59ac80": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "dea9a0e7-5501-445a-800d-558ca3763c83",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "TheophileDiot <tdiot@bunkerity.com>"
+    },
+    "s_40653f02aaf111": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "63e02d97-84c2-4b03-826e-ad856a71e552",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "TheophileDiot <tdiot@bunkerity.com>"
+    },
+    "s_43155db862d1b0": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "229c27c3-9f09-4149-861f-224c83cff5bc",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "TheophileDiot <tdiot@bunkerity.com>"
+    },
+    "s_574c9e4b32f8bc": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "199f64b3-133a-4bfb-9935-f9b78e7974e1",
+        "model": "unknown"
+      },
+      "human_author": "TheophileDiot <tdiot@bunkerity.com>"
+    },
+    "s_6cff841a27b9bd": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "ffa15f82-dad3-44b5-902b-f3c5e6c6a748",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "TheophileDiot <tdiot@bunkerity.com>"
+    },
+    "s_7640edb14d6380": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "0c23302c-046a-4933-bb9e-c80b7e508da6",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "TheophileDiot <tdiot@bunkerity.com>"
+    },
+    "s_8811792e7280df": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "ca29bbb5-48e1-4729-8921-47501d8e6816",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "TheophileDiot <tdiot@bunkerity.com>"
+    },
+    "s_8ea3c946cb3786": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "610658c5-2402-4aac-8802-154077cf27c2",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "TheophileDiot <tdiot@bunkerity.com>"
+    },
+    "s_a17d541362ce1d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "f7619c84-0190-4a7d-bdb9-189a89509262",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "TheophileDiot <tdiot@bunkerity.com>"
+    },
+    "s_ba1c196a40f3b8": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "ca08c093-5109-4652-a59d-93554443408d",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "TheophileDiot <tdiot@bunkerity.com>"
+    },
+    "s_c1f71da62a7cf2": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "019645d1-7fc8-4767-a6c0-b94dee2f4532",
+        "model": "unknown"
+      },
+      "human_author": "TheophileDiot <tdiot@bunkerity.com>"
+    },
+    "s_ce37eae6585c9b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "61a65501-100e-4706-b923-ac4699c71940",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "TheophileDiot <tdiot@bunkerity.com>"
+    },
+    "s_e4a10eb2bc0618": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d708c9c2-6eca-43c3-83b3-efb7e3a2d63d",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "TheophileDiot <tdiot@bunkerity.com>"
+    },
+    "s_ee67a9b56c4fd9": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "45ad0bf6-8d31-442a-ae73-19ff4ddb323a",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "TheophileDiot <tdiot@bunkerity.com>"
+    },
+    "s_f71c6034431920": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "1d838ee8-76d2-4df8-a908-ede2b7b5690b",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "TheophileDiot <tdiot@bunkerity.com>"
+    }
+  }
+}
