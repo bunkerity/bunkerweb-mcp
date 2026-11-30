@@ -1,0 +1,22 @@
+n8n-workflows/README.md
+  s_2ebada2073baea::t_fdebf13bec1659 107-110,205,227-230
+  s_2ebada2073baea::t_6c43af59dbbaaa 202
+docs/security.md
+  s_2ebada2073baea::t_fdebf13bec1659 209-211,215,227,235-238
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "8af691b9c6d780d591ce6208261c83c3db4183f1",
+  "prompts": {},
+  "sessions": {
+    "s_2ebada2073baea": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a22cf9-725f-7a42-9b98-d0182a5b2594",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "TheophileDiot <tdiot@bunkerity.com>"
+    }
+  }
+}
