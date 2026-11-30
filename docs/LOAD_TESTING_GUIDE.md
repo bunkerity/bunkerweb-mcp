@@ -14,6 +14,28 @@ pip install -r requirements-dev.txt
 pip install locust
 ```
 
+## 🔐 Server setup (0.8.0 and later)
+
+Start the server under test with a token, or it refuses to start with writes enabled:
+
+```bash
+BUNKERWEB_WEBSOCKET_TOKEN=loadtest-token \
+MCP_ALLOWED_HOSTS=localhost,localhost:8080,127.0.0.1,127.0.0.1:8080 \
+uvicorn bunkerweb_mcp.main:app --port 8080
+```
+
+- `MCP_ALLOWED_HOSTS` must list the `Host` the load generator sends. Locust sends
+  `localhost:8080` for `--host http://localhost:8080`, and the default list has no port, so
+  `/tools` and `/rpc` answer `421` without it.
+- `/rpc` needs `Authorization: Bearer <token>` and `Content-Type: application/json`. The scenarios
+  in `tests/locustfile.py` send the bearer header from the `BUNKERWEB_WEBSOCKET_TOKEN` environment
+  variable (export it with the server's value before running Locust; it is omitted when unset).
+  `/tools` and `/health` need no token, so `tests/simple_loadtest.py` runs once the host is
+  listed.
+- For an isolated test on a trusted machine, `MCP_ALLOW_UNAUTHENTICATED=true` replaces the token.
+  Never use it on a shared network.
+- `RATE_LIMIT_ENABLED=true` limits `/tools` and `/rpc` per client address and `/ws` per connection.
+
 ## 📊 Available Test Types
 
 ### Test 1: Simple Performance Test

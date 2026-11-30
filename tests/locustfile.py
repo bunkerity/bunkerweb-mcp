@@ -19,7 +19,22 @@ Performance targets (Sprint 2):
     - Error rate: 0% at 100 concurrent users
 """
 
+import os
+
 from locust import HttpUser, TaskSet, between, task
+
+# /rpc needs `Authorization: Bearer <token>` when the server has BUNKERWEB_WEBSOCKET_TOKEN set.
+TOKEN = os.environ.get("BUNKERWEB_WEBSOCKET_TOKEN", "")
+
+
+class AuthUser(HttpUser):
+    """Base user that sends the bearer token when BUNKERWEB_WEBSOCKET_TOKEN is set."""
+
+    abstract = True
+
+    def on_start(self):
+        if TOKEN:
+            self.client.headers["Authorization"] = f"Bearer {TOKEN}"
 
 
 class MCPUserBehavior(TaskSet):
@@ -31,7 +46,7 @@ class MCPUserBehavior(TaskSet):
         self.client.post(
             "/rpc",
             json={
-                "tool": "mcp__bunkerweb__list_services",
+                "tool": "list_services",
                 "params": {"with_drafts": True},
                 "id": "list-services",
             },
@@ -44,7 +59,7 @@ class MCPUserBehavior(TaskSet):
         self.client.post(
             "/rpc",
             json={
-                "tool": "mcp__bunkerweb__list_instances",
+                "tool": "list_instances",
                 "params": {},
                 "id": "list-instances",
             },
@@ -57,7 +72,7 @@ class MCPUserBehavior(TaskSet):
         self.client.post(
             "/rpc",
             json={
-                "tool": "mcp__bunkerweb__global_config_read",
+                "tool": "get_global_config",
                 "params": {"full": False, "methods": False},
                 "id": "global-config",
             },
@@ -70,7 +85,7 @@ class MCPUserBehavior(TaskSet):
         self.client.post(
             "/rpc",
             json={
-                "tool": "mcp__bunkerweb__list_bans",
+                "tool": "list_bans",
                 "params": {},
                 "id": "list-bans",
             },
@@ -88,7 +103,7 @@ class MCPUserBehavior(TaskSet):
         self.client.post(
             "/rpc",
             json={
-                "tool": "mcp__bunkerweb__ping",
+                "tool": "ping_api",
                 "params": {},
                 "id": "ping",
             },
@@ -96,19 +111,14 @@ class MCPUserBehavior(TaskSet):
         )
 
 
-class MCPUser(HttpUser):
+class MCPUser(AuthUser):
     """Simulated MCP client user."""
 
     tasks = [MCPUserBehavior]
     wait_time = between(1, 3)  # Wait 1-3 seconds between tasks
 
-    def on_start(self):
-        """Called when a simulated user starts."""
-        # Optionally authenticate or perform setup here
-        pass
 
-
-class CacheTestUser(HttpUser):
+class CacheTestUser(AuthUser):
     """User for testing cache effectiveness (repeated identical requests)."""
 
     wait_time = between(0.1, 0.5)  # Very short wait to stress cache
@@ -119,7 +129,7 @@ class CacheTestUser(HttpUser):
         self.client.post(
             "/rpc",
             json={
-                "tool": "mcp__bunkerweb__list_services",
+                "tool": "list_services",
                 "params": {"with_drafts": True},
                 "id": "cache-test",
             },
@@ -128,7 +138,7 @@ class CacheTestUser(HttpUser):
 
 
 # Example custom scenarios
-class ReadOnlyUser(HttpUser):
+class ReadOnlyUser(AuthUser):
     """User that only performs read operations (benefits from caching)."""
 
     wait_time = between(0.5, 2)
@@ -138,7 +148,7 @@ class ReadOnlyUser(HttpUser):
         self.client.post(
             "/rpc",
             json={
-                "tool": "mcp__bunkerweb__list_services",
+                "tool": "list_services",
                 "params": {"with_drafts": True},
                 "id": "read-only",
             },
@@ -149,14 +159,14 @@ class ReadOnlyUser(HttpUser):
         self.client.post(
             "/rpc",
             json={
-                "tool": "mcp__bunkerweb__global_config_read",
+                "tool": "get_global_config",
                 "params": {"full": False, "methods": False},
                 "id": "read-only",
             },
         )
 
 
-class WriteHeavyUser(HttpUser):
+class WriteHeavyUser(AuthUser):
     """User that performs write operations (invalidates cache)."""
 
     wait_time = between(2, 5)
@@ -167,7 +177,7 @@ class WriteHeavyUser(HttpUser):
         self.client.post(
             "/rpc",
             json={
-                "tool": "mcp__bunkerweb__create_service",
+                "tool": "create_service",
                 "params": {
                     "server_name": f"test-{self.environment.runner.user_count}.example.com",
                     "is_draft": True,
@@ -183,7 +193,7 @@ class WriteHeavyUser(HttpUser):
         self.client.post(
             "/rpc",
             json={
-                "tool": "mcp__bunkerweb__list_services",
+                "tool": "list_services",
                 "params": {"with_drafts": True},
                 "id": "write-heavy",
             },
