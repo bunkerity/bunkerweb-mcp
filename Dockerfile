@@ -33,7 +33,7 @@ ENV PIP_DISABLE_PIP_VERSION_CHECK=1 \
 WORKDIR /app
 
 # Fix CVEs
-RUN apt-get update && apt-get install -y --no-install-recommends libpcre2-8-0 && rm -rf /var/lib/apt/lists/* # pcre2 10.46-1~deb13u2 -> 10.46-1~deb13u3, still shipped vulnerable by the base image: CVE-2026-103111
+RUN apt-get update && apt-get install -y --no-install-recommends apt libapt-pkg7.0 libpcre2-8-0 libzstd1 zlib1g && rm -rf /var/lib/apt/lists/* # still shipped vulnerable by the base image: pcre2 10.46-1~deb13u2 -> 10.46-1~deb13u3 (CVE-2026-103111), apt and libapt-pkg7.0 3.0.3 -> 3.0.4 (CVE-2026-109518), libzstd1 1.5.7+dfsg-1 -> 1.5.7+dfsg-1+deb13u1 (CVE-2026-124851), zlib1g 1:1.3.dfsg+really1.3.1-1+b1 -> 1:1.3.dfsg+really1.3.1-1+deb13u1 (CVE-2026-85091)
 
 # Install Python packages from builder
 COPY --from=builder /wheels /wheels
