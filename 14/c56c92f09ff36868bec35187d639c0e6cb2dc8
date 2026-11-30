@@ -1,0 +1,19 @@
+tests/test_server_json.py
+  s_4b7133e39ef523::t_10fda306a73b9c 88-93
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "14c56c92f09ff36868bec35187d639c0e6cb2dc8",
+  "prompts": {},
+  "sessions": {
+    "s_4b7133e39ef523": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6cd0ed2f-d8cb-4102-98ad-b9d887b23770",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "TheophileDiot <tdiot@bunkerity.com>"
+    }
+  }
+}
