@@ -1,5 +1,110 @@
 # Security Configuration Guide
 
+This page covers client authentication, the Host and Origin checks, and secret redaction for the
+HTTP transport. Stdio has no HTTP listener and no client token: it runs with your local process
+permissions and the BunkerWeb API credentials. For the model behind these rules, read the MCP
+[authorization](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization)
+specification and the
+[security best practices](https://modelcontextprotocol.io/docs/tutorials/security/security_best_practices)
+guide.
+
+## Authentication
+
+HTTP clients prove themselves with one shared secret, `BUNKERWEB_WEBSOCKET_TOKEN`. It is separate
+from `BUNKERWEB_API_TOKEN` and the Basic credentials, which authenticate the server to BunkerWeb.
+The server has no per-client roles: whoever holds the token can use every tool that is enabled.
+
+Clients send `Authorization: Bearer <token>`. The server reads the token once at startup, so
+restart it after you change the token. The comparison is constant-time and never raises on
+non-ASCII input. The token is a `SecretStr`: logs mask it.
+
+### Startup rules (fail closed)
+
+An empty value counts as no token. The server decides at startup, before it listens:
+
+| Token | `MCP_READ_ONLY` | `MCP_ALLOW_UNAUTHENTICATED` | `BUNKERWEB_LOGS_PATH` | Result | What is enforced |
+| --- | --- | --- | --- | --- | --- |
+| set | any | any | any | Starts | The token on `/mcp/`, `/rpc` and `/ws` |
+| unset | `false` | `false` | unset | **Refuses to start** (`Refusing to start the HTTP server: ...`) | None: it never listens |
+| unset | `true` | any | unset | Starts, logs a warning | Nothing: `/mcp/`, `/rpc` and `/ws` are open, with read tools only |
+| unset | `false` | `true` | unset | Starts, logs a warning | Nothing: they are open, with write tools |
+| unset | any | any | set | **Refuses to start** (`BUNKERWEB_WEBSOCKET_TOKEN is required when BUNKERWEB_LOGS_PATH is configured`) | None |
+
+Two rules follow from the table:
+
+- A configured token is always enforced. `MCP_READ_ONLY` and `MCP_ALLOW_UNAUTHENTICATED` only
+  decide whether a missing token stops the server from starting.
+- Log tools always need a token. Log lines are free text that can hold secrets.
+
+`MCP_ALLOW_UNAUTHENTICATED=true` is an escape hatch for a trusted network boundary. With writes
+on, anyone who can reach the port can delete services, install plugins, stop instances and mint
+API tokens through `create_api_token`. Prefer a token, or `MCP_READ_ONLY=true`.
+
+### What each endpoint checks
+
+| Endpoint | Credential accepted | Refusal |
+| --- | --- | --- |
+| `/mcp/` | `Authorization: Bearer <token>`, or the deprecated `x-mcp-token: <token>` | `401` with body `{"detail":"Invalid MCP token"}` and header `WWW-Authenticate: Bearer realm="bunkerweb-mcp"`. The token is checked first, then Host and Origin (`421`, `403`). |
+| `/rpc` | `Authorization: Bearer <token>`, or the deprecated `x-mcp-token: <token>` | In order: rate limit `429` (when enabled), Host `421`, Origin `403`, token `401` with the same challenge, then `415` unless `Content-Type` is `application/json` (parameters such as `; charset=utf-8` are fine). The body is read only after all of these pass, so a refused call runs no tool. |
+| `/ws` | `Authorization: Bearer <token>`, or the deprecated `?token=<token>` query parameter. `x-mcp-token` is **not** accepted. | The handshake is refused before it is accepted: the server calls `ws.close(1008)` before `accept`, and under Uvicorn a client sees an HTTP `403` handshake response, not a `1008` close frame. Host and Origin are checked first, then the token. |
+| `/tools` | None. It returns tool descriptors only. | Host `421` and Origin `403` still apply. |
+| `/health`, `/ready`, `/metrics` | None. No Host check, so probes and scrapers keep working. | None |
+
+The `x-mcp-token` header and the `?token=` query parameter are deprecated aliases that remain for
+clients written against 0.7.x and older. A token in a URL leaks into proxy and access logs, so
+move `/ws` clients to the `Authorization` header.
+
+A request with a missing or wrong token gets the same `401` whatever the cause.
+
+### Host and Origin
+
+One policy covers `/mcp/`, `/rpc`, `/ws` and `/tools`. `MCP_ENABLE_DNS_REBINDING_PROTECTION=false`
+turns both checks off on all four. The rest of this page explains them.
+
+Browsers send an `Origin` header; command-line and desktop MCP clients do not. With the default
+empty `MCP_ALLOWED_ORIGINS`, any request that carries an `Origin` header gets `403`.
+
+### Approval hint
+
+Eight write tools carry `_meta` `anthropic/requiresUserInteraction: true`:
+`create_api_token`, `delete_configs`, `delete_instances`, `delete_service`, `install_plugins`,
+`stop_instances`, `uninstall_plugin` and `update_global_config`. Hosts that honour the key, such as
+Claude Code, ask a person before they run the tool. It is a **hint to the client, not a server
+control**: a client that ignores it, and any direct `/rpc` or `/ws` caller, runs these tools with no
+prompt. The server instructions tell the agent to confirm other destructive writes itself. The
+controls that bind are the token, `MCP_READ_ONLY` and your network.
+
+### Kubernetes
+
+Pass the token from an existing Kubernetes Secret, never in the values file. With the
+`bunkerweb-helm` chart (`mcp.enabled: true`):
+
+```yaml
+mcp:
+  secrets:
+    existingSecret: mcp-creds # keys: websocket-token, plus api-token or admin-username and admin-password
+```
+
+```bash
+kubectl create secret generic mcp-creds \
+  --from-literal=api-token='<api-token>' \
+  --from-literal=websocket-token="$(openssl rand -hex 32)"
+```
+
+The chart reads these keys through `secretKeyRef` and marks each one `optional: true`
+(`charts/bunkerweb/templates/mcp-deployment.yaml`, the `BUNKERWEB_WEBSOCKET_TOKEN` entry reads key
+`websocket-token`). A missing `websocket-token` key therefore starts the pod with no token, and the
+0.8.0 server refuses to start with writes on, so the pod crashes. Create the key before you roll the
+pod out.
+
+The chart also has `mcp.secrets.websocketToken`
+(`charts/bunkerweb/values.yaml`). It writes the value into a chart-made Secret that the pod loads
+as environment variables only while `mcp.secrets.existingSecret` is empty. Prefer `existingSecret`.
+To start read-only, set `MCP_READ_ONLY` through `mcp.extraEnvs` (`charts/bunkerweb/values.yaml`),
+if your chart release has that value; the chart's changelog says which release added it. The
+comments on the chart's `mcp` ingress and route values still say the server has no built-in `/mcp`
+authentication. That text predates the token check.
+
 ## DNS Rebinding Protection
 
 The MCP server includes built-in protection against DNS rebinding attacks. This security feature validates incoming request headers to ensure they come from trusted sources.
@@ -14,7 +119,9 @@ DNS rebinding is an attack where:
 
 ### How Protection Works
 
-The server validates the HTTP `Host` header against a whitelist of allowed hosts. Requests from unauthorized hosts receive a `421 Misdirected Request` error with the message "Invalid Host header".
+The server validates the HTTP `Host` header against a whitelist of allowed hosts on `/mcp/`, `/rpc`, `/ws` and `/tools`. Requests from unauthorized hosts receive a `421 Misdirected Request` error with the message "Invalid Host header". A request with an `Origin` header that is not in `MCP_ALLOWED_ORIGINS` receives `403` with "Invalid Origin header"; on `/ws` the handshake is refused instead. `/health`, `/ready` and `/metrics` are not checked.
+
+This protection does not replace authentication: see [Authentication](#authentication).
 
 ## Configuration
 
@@ -46,7 +153,7 @@ MCP_ALLOWED_HOSTS=yourdomain.com,yourdomain.com:443,internal.local,internal.loca
 
 ### Allowed Origins (CORS)
 
-Only needed if browser-based clients will access the server:
+Only needed if browser-based clients will access the server. Browsers send an `Origin` header, and the default empty list refuses every request that carries one (`403`):
 
 ```bash
 # For browser-based MCP clients
@@ -103,24 +210,26 @@ MCP_ALLOWED_ORIGINS=
 
 ```bash
 curl -X POST http://yourdomain.com:8085/mcp/ \
+  -H "Authorization: Bearer <BUNKERWEB_WEBSOCKET_TOKEN>" \
   -H "Content-Type: application/json" \
-  -H "Accept: application/json" \
+  -H "Accept: application/json, text/event-stream" \
   -d '{"jsonrpc":"2.0","method":"tools/list","id":1}'
 ```
 
-Expected: `200 OK` with list of tools
+Expected: `200 OK` with list of tools. Without the `Authorization` header the answer is `401`.
 
 ### 2. Invalid Host (Should Fail)
 
 ```bash
-curl -X POST http://untrusted.com:8085/mcp/ \
+curl -X POST http://yourdomain.com:8085/mcp/ \
   -H "Host: untrusted.com:8085" \
+  -H "Authorization: Bearer <BUNKERWEB_WEBSOCKET_TOKEN>" \
   -H "Content-Type: application/json" \
-  -H "Accept: application/json" \
+  -H "Accept: application/json, text/event-stream" \
   -d '{"jsonrpc":"2.0","method":"tools/list","id":1}'
 ```
 
-Expected: `421 Misdirected Request` with message "Invalid Host header"
+The request goes to your own deployment; only the `Host` header is forged, so the token never leaves it. Expected: `421 Misdirected Request` with message "Invalid Host header". On `/mcp/` the token is checked before the Host, so send a valid token to reach this answer.
 
 ### 3. Check Server Logs
 
@@ -147,12 +256,36 @@ The MCP server logs all security validations. Look for:
 3. Configure reverse proxy to preserve `Host` header
 4. Check actual `Host` header sent: `curl -v http://yourserver/mcp/`
 
+### Error: 401 Unauthorized
+
+**Symptoms**: Client receives `401` with `WWW-Authenticate: Bearer realm="bunkerweb-mcp"`
+
+**Causes**:
+1. The client sends no token, a wrong one, or a token where the endpoint does not read it (for
+   example `x-mcp-token` on `/ws`, which only reads `Authorization: Bearer` and the deprecated `?token=`)
+2. A reverse proxy strips the `Authorization` header
+3. The token changed and the server was not restarted (it reads the token once at startup)
+
+**Solutions**:
+1. Send `Authorization: Bearer <BUNKERWEB_WEBSOCKET_TOKEN>`
+2. Pass the `Authorization` header through the proxy
+3. Restart the server after changing the token
+
+### Server Refuses to Start
+
+**Symptoms**: The process exits with `Refusing to start the HTTP server: write tools are enabled
+and BUNKERWEB_WEBSOCKET_TOKEN is not set`
+
+**Solutions**: See [Startup rules](#startup-rules-fail-closed). Set `BUNKERWEB_WEBSOCKET_TOKEN`,
+or `MCP_READ_ONLY=true`, or accept the risk with `MCP_ALLOW_UNAUTHENTICATED=true`.
+
 ### Claude Code Cannot Connect
 
 **Symptoms**: Claude Code fails to connect to MCP server
 
 **Solutions**:
-1. Check `.mcp.json` URL matches an allowed host
+1. Check `.mcp.json` URL matches an allowed host and carries the `Authorization: Bearer <token>`
+   header
 2. If using `http://192.168.1.100:8085/mcp`, add `192.168.1.100:8085` to allowed hosts
 3. Try using hostname instead of IP: `http://apps:8085/mcp`
 4. Verify server is accessible: `curl http://yourserver:8085/tools`
@@ -174,7 +307,9 @@ The MCP server logs all security validations. Look for:
 - ✅ Only list hosts you control in `MCP_ALLOWED_HOSTS`
 - ✅ Use HTTPS in production (configure reverse proxy)
 - ✅ Set `BUNKERWEB_API_TOKEN` for API authentication
-- ✅ Set `BUNKERWEB_WEBSOCKET_TOKEN` when enabling `BUNKERWEB_LOGS_PATH`
+- ✅ Set `BUNKERWEB_WEBSOCKET_TOKEN` and send it as `Authorization: Bearer`; log tools require it
+- ✅ Leave `MCP_ALLOW_UNAUTHENTICATED` at `false`
+- ✅ Move clients off the deprecated `x-mcp-token` header and `?token=` query parameter
 - ✅ Mount BunkerWeb logs read-only and treat their contents as untrusted input
 - ✅ Set `BUNKERWEB_REDACT_SECRETS=true` when an LLM client or MCP aggregator uses the server
 - ✅ Use firewall rules to restrict access to MCP port
@@ -213,7 +348,8 @@ Deploy the server with the `bunkerweb-helm` chart (`mcp.enabled: true`); see
 Keep these rules on a cluster:
 
 - Keep `BUNKERWEB_API_TOKEN`, the Basic credentials and `BUNKERWEB_WEBSOCKET_TOKEN` in a
-  Kubernetes Secret, never in the values file or in git.
+  Kubernetes Secret, never in the values file or in git. See [Kubernetes](#kubernetes) above for
+  the Secret keys.
 - Add a NetworkPolicy that lets only the clients you trust reach the MCP port, and lets the pod
   reach the BunkerWeb API only. The server has no per-client roles.
 
@@ -365,5 +501,7 @@ the server fail at startup.
 ## References
 
 - [OWASP: DNS Rebinding](https://owasp.org/www-community/attacks/DNS_Rebinding)
-- [MCP Protocol Security](https://spec.modelcontextprotocol.io/specification/2024-11-05/security/)
+- [MCP authorization (2026-07-28)](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization)
+- [MCP security best practices](https://modelcontextprotocol.io/docs/tutorials/security/security_best_practices)
+- [MCP Protocol Security (2024-11-05)](https://spec.modelcontextprotocol.io/specification/2024-11-05/security/)
 - [BunkerWeb Documentation](https://docs.bunkerweb.io)

@@ -65,6 +65,39 @@ The server holds no BunkerWeb state. It turns each tool call into a request to t
   </tr>
 </table>
 
+## Upgrading to 0.8.0
+
+> [!WARNING]
+> **The HTTP server now fails closed.** It refuses to start when write tools are enabled and
+> `BUNKERWEB_WEBSOCKET_TOKEN` is not set. Before 0.8.0 it started and left `/mcp/` open.
+
+Pick one way out:
+
+- **Set the token.** `export BUNKERWEB_WEBSOCKET_TOKEN=$(openssl rand -hex 32)`. Clients send
+  `Authorization: Bearer <token>`. Recommended.
+- **Serve read tools only.** `MCP_READ_ONLY=true` starts without a token, with a warning, and
+  `/mcp/` stays open. A configured token is still enforced.
+- **Accept the risk.** `MCP_ALLOW_UNAUTHENTICATED=true` starts with writes and no token. Anyone who
+  can reach the port can then delete services, install plugins and mint API tokens. Use it only
+  behind a trusted network boundary.
+
+Also changed:
+
+- The token is checked on `/mcp/` and `/rpc` whenever it is set, not only with `BUNKERWEB_LOGS_PATH`.
+  `x-mcp-token` and `?token=` are **deprecated** aliases: `x-mcp-token` on `/mcp/` and `/rpc`,
+  `?token=` on `/ws`. Move clients to `Authorization: Bearer`.
+- `/rpc`, `/ws` and `/tools` now apply the Host check that `/mcp/` already had. Add every name a
+  client uses to `MCP_ALLOWED_HOSTS`, with and without the port. A request that carries an `Origin`
+  header gets `403` unless the origin is in `MCP_ALLOWED_ORIGINS`.
+- `/rpc` answers `415` unless `Content-Type` is `application/json`.
+- `list_services`, `list_bans`, `list_jobs` and `list_cache_files` return one page. Pass `limit` and
+  `offset`; read `next_offset` until it is `null`. [n8n workflows](n8n-workflows/) that listed
+  everything now page.
+- Stdio is unaffected: it has no HTTP listener and no client token.
+
+Details: [Security](#security), [docs/security.md](docs/security.md) and
+[ADR 0009](docs/adr/0009-fail-closed-http-auth.md).
+
 ## Quick start
 
 ### Connect to an existing BunkerWeb API
@@ -72,12 +105,15 @@ The server holds no BunkerWeb state. It turns each tool call into a request to t
 1. Clone this repository and open its directory.
 2. Copy [.env.example](.env.example) to `.env`. Set `BUNKERWEB_BASE_URL` to an API
    address reachable **from the container**, and supply its bearer token or Basic
-   credentials. A container's `localhost` refers to itself.
+   credentials. A container's `localhost` refers to itself. Set
+   `BUNKERWEB_WEBSOCKET_TOKEN` to a random value (`openssl rand -hex 32`): the Compose
+   file refuses to start without it.
 3. Set `MCP_ALLOWED_HOSTS=localhost,localhost:8080,127.0.0.1,127.0.0.1:8080` for
    local HTTP clients. Keep `SEARCH_MODE=disabled` unless you have a search service.
 4. Run `docker compose -f docker-compose-mcp-only.yml up --build -d`.
 5. Check liveness with `curl http://127.0.0.1:8080/health`; expect `"status":"healthy"`.
-6. Connect your client to `http://127.0.0.1:8080/mcp/`.
+6. Connect your client to `http://127.0.0.1:8080/mcp/` with the header
+   `Authorization: Bearer <BUNKERWEB_WEBSOCKET_TOKEN>`.
 
 The [MCP-only Compose file](docker-compose-mcp-only.yml) loads `.env`, builds the
 server, and publishes port 8080. For the published image instead, run
@@ -90,15 +126,18 @@ builds images for AMD64 and ARM64.
 Run `docker compose up --build -d` from the repository directory. The default
 [docker-compose.yml](docker-compose.yml) starts BunkerWeb 1.6.13, its scheduler and
 API, MariaDB, Redis, and this server. It publishes BunkerWeb on ports 80/443 and
-MCP on 8080. The included [.mcp.json](.mcp.json) points Claude Code at this server.
+MCP on 8080. The included [.mcp.json](.mcp.json) points Claude Code at this server and sends
+`Authorization: Bearer ${BUNKERWEB_WEBSOCKET_TOKEN}`: export `BUNKERWEB_WEBSOCKET_TOKEN` with the
+same value before starting Claude Code, or the server answers `401`.
 
 > [!WARNING]
-> The demo publishes `/mcp/` on port 8080 on all interfaces without a client token check.
+> The demo publishes MCP on `127.0.0.1:8080` and requires `BUNKERWEB_WEBSOCKET_TOKEN`
+> (export it or put it in `.env`); clients send it as `Authorization: Bearer <token>`.
 >
 > This file sets the API URL and demo credentials in its service definitions;
-> editing `.env` does not replace those values. It also disables search and MCP DNS
-> rebinding protection. Use it on a trusted development machine; review credentials,
-> port exposure, and host validation before exposing it to a network.
+> editing `.env` does not replace those values. It also disables search. Use it on a
+> trusted development machine; review credentials, port exposure, and host validation
+> before exposing it to a network.
 
 ## Install
 
@@ -125,15 +164,16 @@ Use `/mcp/`, including the trailing slash. The repository's Claude Code config u
   "mcpServers": {
     "bunkerweb": {
       "type": "http",
-      "url": "http://127.0.0.1:8080/mcp/"
+      "url": "http://127.0.0.1:8080/mcp/",
+      "headers": { "Authorization": "Bearer <BUNKERWEB_WEBSOCKET_TOKEN>" }
     }
   }
 }
 ```
 
-For a remote server, change the URL to your HTTPS endpoint. When runtime log
-access is enabled, add `"headers": {"x-mcp-token": "<shared-secret>"}` inside the
-server entry. Read the authentication limits in [Security](#security) before exposing HTTP.
+For a remote server, change the URL to your HTTPS endpoint. Keep the real token out of version
+control. A server started with `MCP_READ_ONLY=true` or `MCP_ALLOW_UNAUTHENTICATED=true` and no token
+needs no header. Read the authentication rules in [Security](#security) before exposing HTTP.
 
 ### Stdio: Claude Code or Claude Desktop
 
@@ -225,7 +265,14 @@ combination fails validation and sends nothing to BunkerWeb. `delete_instances`,
 `delete_configs` and `delete_cache_files` take a list and always call the bulk endpoint.
 `update_service` with `is_draft` toggles a service between draft and online.
 
-Tool metadata identifies reads and destructive writes. `MCP_READ_ONLY=true` removes
+`list_services`, `list_bans`, `list_jobs` and `list_cache_files` return one page of items.
+They take `limit` (1 to 1000; default 100, 20 for `list_jobs`, 10 for `list_cache_files` with
+`with_data`) and `offset`, and add `total`, `returned` and `next_offset` (`null` on the last
+page) to the result. The `logs://jobs` and `bans://active` resources stay complete.
+
+Tool metadata identifies reads and destructive writes. Eight write tools also carry the hint
+`anthropic/requiresUserInteraction` so hosts that honour it ask a person first; it is a client
+hint, not a server control (see [docs/security.md](docs/security.md#approval-hint)). `MCP_READ_ONLY=true` removes
 write tools and their prompts on every transport, including `create_api_token`, which
 returns a credential. See [ADR 0006](docs/adr/0006-tool-effects-and-read-only-mode.md)
 for the version rules and enforcement boundary.
@@ -264,6 +311,23 @@ Read bundled files at `skill://bunkerweb/<skill>/<path>`, for example
 with `text/markdown` for `.md` files. Set `MCP_ENABLE_SKILLS=false` to omit skill
 resources and the skills sentence from the server instructions.
 
+### Skills extension
+
+The server also advertises the MCP skills extension, `io.modelcontextprotocol/skills` (SEP-2640),
+with two methods: `skills/list` returns each skill's `uri`, `frontmatter` and files (`uri`,
+`digest`, `size`), and `skills/get` returns one entry by its `SKILL.md` URI. Digests and sizes are
+those of the bytes `resources/read` returns. It serves the same files as the `skill://` resources,
+and shares the `MCP_ENABLE_SKILLS` switch. On `/mcp/` it needs the same `Authorization: Bearer`
+header as every other call.
+
+Claude Code loads skills through these two methods, not through plain resources. It needs a host
+that speaks protocol 2026-07-28 to the server (`server/discover`), calls `skills/list` and
+`skills/get`, and reads the files with `resources/read`; 2.1.332 is the version this was built
+against. Native discovery in Claude Code has not been run against this server: the wire was
+tested with the SDK client and raw HTTP. A client on an older protocol version sees no extension
+but still reads the `skill://` resources. See
+[ADR 0010](docs/adr/0010-skills-extension-before-the-sdk-release.md).
+
 Skills come from [bunkerity/bunkerweb-skills](https://github.com/bunkerity/bunkerweb-skills), pinned by [SKILLS_REF](SKILLS_REF).
 Refresh with [scripts/sync_skills.py](scripts/sync_skills.py) `--ref <sha>`; CI runs the script with `--check` to detect drift.
 
@@ -283,7 +347,8 @@ environment variables can override them. `unset` denotes an absent value or an e
 | `BUNKERWEB_MAX_RETRIES` | `3` | Maximum number of retries for transient HTTP errors. |
 | `BUNKERWEB_RETRY_BACKOFF_INITIAL` | `0.5` | Initial backoff delay in seconds. |
 | `BUNKERWEB_RETRY_BACKOFF_MAX` | `5.0` | Maximum backoff delay in seconds. |
-| `BUNKERWEB_WEBSOCKET_TOKEN` | `unset` | Shared secret for legacy RPC/WebSocket access; also required on MCP HTTP when runtime logs are enabled. See Security. |
+| `BUNKERWEB_WEBSOCKET_TOKEN` | `unset` | Shared secret for `/mcp/`, `/rpc` and `/ws`, sent as `Authorization: Bearer <token>`. The HTTP server refuses to start without it when writes are enabled, unless `MCP_READ_ONLY` or `MCP_ALLOW_UNAUTHENTICATED` is true; always required with `BUNKERWEB_LOGS_PATH`. See Security. |
+| `MCP_ALLOW_UNAUTHENTICATED` | `false` | Start the HTTP server with writes enabled and no token. Anyone who can reach the port can then change BunkerWeb. A configured token is still enforced. |
 | `BUNKERWEB_LOG_LEVEL` | `INFO` | Application log level. |
 | `BUNKERWEB_LOGS_PATH` | `unset` | Runtime log directory; unset disables log tools. Mount read-only. |
 | `BUNKERWEB_PROMPT_CATALOG` | `unset` | Custom tool-prompt JSON path; unset uses the bundled catalog. |
@@ -295,7 +360,7 @@ environment variables can override them. `unset` denotes an absent value or an e
 | `MCP_ENABLE_DNS_REBINDING_PROTECTION` | `true` | Enable DNS rebinding protection for MCP endpoints (recommended for production). |
 | `MCP_ALLOWED_HOSTS` | `localhost,127.0.0.1` | Comma-separated MCP Host allowlist. Include the port variants clients send. |
 | `MCP_ALLOWED_ORIGINS` | `unset` | Comma-separated MCP Origin allowlist for browser clients. |
-| `MCP_ENABLE_SKILLS` | `true` | Serve bundled Agent Skills as `skill://bunkerweb/` resources. Set `false` to omit them. |
+| `MCP_ENABLE_SKILLS` | `true` | Serve bundled Agent Skills as `skill://bunkerweb/` resources and through the skills extension. Set `false` to omit both. |
 | `MCP_READ_ONLY` | `false` | Register only read-only tools; write tools are not available on any transport. |
 | `RATE_LIMIT_ENABLED` | `false` | Enable rate limiting on endpoints. |
 | `RATE_LIMIT_TOOLS` | `30/minute` | Requests to `/tools` per client IP, when rate limiting is enabled. |
@@ -320,23 +385,31 @@ otherwise the server registers `search_bunkerweb_docs` and readiness checks the 
 > Set `MCP_READ_ONLY=true` to serve only read tools on every transport. The server has no
 > per-client roles.
 
-The HTTP application implements these shared-secret checks:
+When `BUNKERWEB_WEBSOCKET_TOKEN` is set, the HTTP application enforces it on `/mcp/`, `/rpc` and
+`/ws`. It never relaxes a configured token, whatever `MCP_READ_ONLY` or `MCP_ALLOW_UNAUTHENTICATED`
+say.
 
-| Endpoint | Authentication |
-| --- | --- |
-| `/mcp/` | Requires `x-mcp-token` only when `BUNKERWEB_LOGS_PATH` is configured. Without runtime logs, setting the shared secret alone does not protect MCP HTTP. |
-| `/rpc` | Requires `x-mcp-token` when `BUNKERWEB_WEBSOCKET_TOKEN` is non-empty. |
-| `/ws` | Requires the `token` query parameter when `BUNKERWEB_WEBSOCKET_TOKEN` is non-empty. |
-| `/tools`, `/health`, `/ready`, `/metrics` | No application token check. |
+| Endpoint | Credential accepted | Host and Origin check | Refusal |
+| --- | --- | --- | --- |
+| `/mcp/` | `Authorization: Bearer <token>`; `x-mcp-token` is deprecated | Yes | `401` with `WWW-Authenticate: Bearer realm="bunkerweb-mcp"`; `421` or `403` |
+| `/rpc` | `Authorization: Bearer <token>`; `x-mcp-token` is deprecated | Yes | `421`, `403`, `401` with the same challenge, `415` unless `Content-Type: application/json` |
+| `/ws` | `Authorization: Bearer <token>`; `?token=` is deprecated | Yes | Handshake refused: `ws.close(1008)` before `accept`; under Uvicorn clients see an HTTP `403` handshake response, not a `1008` close frame |
+| `/tools` | None (tool descriptors only) | Yes | `421` or `403` |
+| `/health`, `/ready`, `/metrics` | None | No | None |
 
-HTTP startup fails if you configure runtime logs without a non-empty shared secret.
-`BUNKERWEB_API_TOKEN` and Basic credentials authenticate the server to BunkerWeb;
-they do not authenticate MCP clients. The API client prefers a bearer token over Basic auth.
+HTTP startup fails when `BUNKERWEB_LOGS_PATH` is set without a token, and when writes are enabled
+without a token unless `MCP_READ_ONLY=true` or `MCP_ALLOW_UNAUTHENTICATED=true`. See
+[Upgrading to 0.8.0](#upgrading-to-080). `BUNKERWEB_API_TOKEN` and Basic credentials
+authenticate the server to BunkerWeb; they do not authenticate MCP clients. The API client
+prefers a bearer token over Basic auth. Stdio has no HTTP listener and no client token.
 
 Keep HTTP on a trusted network or behind an authenticated reverse proxy. Use TLS
 for remote connections, restrict the exposed endpoints, and configure
 `MCP_ALLOWED_HOSTS` and `MCP_ALLOWED_ORIGINS` for your clients. DNS rebinding
-protection does not replace authentication. See [docs/security.md](docs/security.md).
+protection does not replace authentication. See [docs/security.md](docs/security.md) and
+the MCP [authorization](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization)
+and [security best practices](https://modelcontextprotocol.io/docs/tutorials/security/security_best_practices)
+guides.
 
 ### Secret redaction
 

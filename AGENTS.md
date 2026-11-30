@@ -27,9 +27,11 @@ Application code uses a `src/` layout under `src/bunkerweb_mcp/`:
   `/health` and `/ready`. `cli.py` is the stdio entry point.
 - `mcp_adapter.py` registers tools, prompts and resources on the MCP server.
 - `client.py` is the async HTTPX client for the BunkerWeb API.
-- `tools/` holds the handlers (`*_handlers.py`), the Pydantic parameter models (`params.py`)
-  and the registry (`registry.py`, where `TOOL_DESCRIPTIONS` lists every tool).
+- `tools/` holds the handlers (`*_handlers.py`), the Pydantic parameter models (`params.py`),
+  the registry (`registry.py`, where `TOOL_DESCRIPTIONS` and `TOOL_EFFECTS` list every tool) and
+  the list-tool pages (`paging.py`).
 - `config.py` holds the `Settings` class; `.env.example` documents each variable.
+- `skills_extension.py` serves the skills extension (`skills/list`, `skills/get`).
 - `search_client.py`, `skill_catalog.py`, `prompt_catalog.py`, `cache.py`, `rate_limiter.py`,
   `metrics.py` and `tracing.py` support the above.
 - `data/tool_prompts.json` holds the per-tool prompts; `data/skills/` holds the vendored skills.
@@ -44,9 +46,29 @@ are in `deploy/` and the root Compose files; n8n examples are in `n8n-workflows/
   custom configs, plugins, cache and jobs. All names follow `verb_noun` (ADR 0007). `list_logs` and
   `read_log` register only when `BUNKERWEB_LOGS_PATH` is set. `search_bunkerweb_docs`
   registers only when `SEARCH_MODE=remote`.
+- **Paged lists**: `list_services`, `list_bans`, `list_jobs` and `list_cache_files` return one page
+  (`tools/paging.py`). `limit` (1 to 1000; default 100, `list_jobs` 20, `list_cache_files` with
+  `with_data` 10) and `offset` go in; `total`, `returned`, `next_offset` (null on the last page)
+  and `note` come out. Pages are cut after the cache. The `bans://active` and `logs://jobs`
+  resources wrap their call in `unbounded()` and stay complete. Every transport (`/rpc`, `/ws`,
+  `/tools`) shares the same params models.
+- **Tool meta**: each tool has a `title`, annotations and `_meta` from its `ToolEffect`
+  (`registry.py`): `needs_approval` sets `anthropic/requiresUserInteraction` on eight write tools,
+  `max_result_chars` sets `anthropic/maxResultSizeChars` (100,000 on `get_global_config` and
+  `get_service`), `idempotent` and `open_world` feed the annotations. Both `anthropic/*` keys are
+  client hints. A tool failure gets one static `Hint:` sentence from its HTTP status
+  (`_steering_hint` in `mcp_adapter.py`), which survives redaction.
+- **Server instructions**: `_build_instructions` in `mcp_adapter.py` builds a routing guide of at
+  most 4,096 characters (tool groups, paging rule, write or read-only paragraph, skills entry
+  point). Tests pin its content; the list methods carry a 5-minute private cache hint.
 - **Resources**: `config://global`, `logs://jobs`, `bans://active`, `instances://status`
   (JSON), and `skill://bunkerweb/<skill>/<path>` for the vendored skills when
   `MCP_ENABLE_SKILLS=true`.
+- **Skills extension**: with the same switch, `MCPServer(extensions=[BunkerWebSkills(skills)])`
+  advertises `io.modelcontextprotocol/skills` and answers `skills/list` and `skills/get` on
+  protocol 2026-07-28 and later (ADR 0010). It serves the same files as the resources and owns no
+  file reading or hashing: digests come from `skill_catalog`. Two tripwire tests fail when the SDK
+  ships `mcp.server.skills` or changes the `Extension` API; then delete `skills_extension.py`.
 - **Prompts**: one per tool that has text in `data/tool_prompts.json`; override the file with
   `BUNKERWEB_PROMPT_CATALOG`.
 - **Search**: `search_bunkerweb_docs` calls an external search service at `SEARCH_API_URL`
@@ -63,20 +85,32 @@ log the result. Beware two defaults: `config.py` defaults `SEARCH_MODE` to `remo
 (`SEARCH_API_URL=http://localhost:8000`), the Dockerfile sets the same, and `.env.example` and
 the Compose files set `disabled`.
 
-| Endpoint | Application check |
-| --- | --- |
-| `/mcp/` | `x-mcp-token` header, only when `BUNKERWEB_LOGS_PATH` is set (startup fails if the token is empty) |
-| `/rpc` | `x-mcp-token` header when `BUNKERWEB_WEBSOCKET_TOKEN` is set |
-| `/ws` | `token` query parameter when `BUNKERWEB_WEBSOCKET_TOKEN` is set |
-| `/tools`, `/health`, `/ready`, `/metrics` | none |
+The HTTP server fails closed (ADR 0009). `create_app` refuses to start when writes are enabled and
+`BUNKERWEB_WEBSOCKET_TOKEN` is empty, unless `MCP_READ_ONLY=true` or `MCP_ALLOW_UNAUTHENTICATED=true`
+(both start with a warning). `BUNKERWEB_LOGS_PATH` always needs a token. A configured token is
+always enforced. `main.py` builds `app = create_app()` at import, so `tests/conftest.py` sets the
+override while it imports the module; a test that builds an app with no token and writes on needs
+`MCP_ALLOW_UNAUTHENTICATED=true` too. Stdio (`cli.py`) is unaffected.
 
-Token comparison goes through `_token_matches` (constant time, bytes). `BUNKERWEB_API_TOKEN` or
-Basic credentials authenticate the server to BunkerWeb, not clients to the server; a bearer
+| Endpoint | Credential (token set) | Host/Origin | Refusal |
+| --- | --- | --- | --- |
+| `/mcp/` | `Authorization: Bearer`; `x-mcp-token` deprecated | SDK check | `401` + `WWW-Authenticate: Bearer realm="bunkerweb-mcp"`, then `421`/`403` |
+| `/rpc` | `Authorization: Bearer`; `x-mcp-token` deprecated | yes | rate limit, `421`/`403`, `401`, `415` unless `application/json` |
+| `/ws` | `Authorization: Bearer`; `?token=` deprecated, no `x-mcp-token` | yes | `ws.close(1008)` before `accept`; clients see HTTP `403` |
+| `/tools` | none | yes | `421`/`403` |
+| `/health`, `/ready`, `/metrics` | none | no | none |
+
+Token comparison goes through `_token_authorized` and `_token_matches` (constant time, bytes,
+every candidate compared). The token is read once at startup. One `TransportSecuritySettings`
+feeds the SDK `/mcp` app and a `TransportSecurityMiddleware` reused for `/rpc`, `/ws` and
+`/tools`; `MCP_ENABLE_DNS_REBINDING_PROTECTION=false` turns both checks off. `BUNKERWEB_API_TOKEN`
+or Basic credentials authenticate the server to BunkerWeb, not clients to the server; a bearer
 token wins over Basic. The server has no per-client roles. `MCP_READ_ONLY` (default `false`)
 keeps only read tools on every transport; it also removes `create_api_token`, which returns a
 credential. With writes enabled, several tools change or delete BunkerWeb state
 (`delete_service`, `stop_instances`, `install_plugins`, `unban_ips`, ...). Keep that in mind when
-adding tools or changing authentication.
+adding tools or changing authentication. `anthropic/requiresUserInteraction` on eight write tools
+is a hint to the client, not a server control.
 
 `BUNKERWEB_REDACT_SECRETS` masks by setting name in registry tool results and withholds upstream error details; logs, custom config text and docs search are outside it (`docs/security.md`, "Secret Redaction"). Build any API path from `client._segment`, never a raw f-string.
 
@@ -136,7 +170,8 @@ Pytest runs with asyncio support and an 80% coverage floor. Name tests
 `test_<behavior>` and mark async tests appropriately. Mock BunkerWeb and network calls;
 cover success, validation, authentication, and upstream-failure paths for changed
 handlers. Run a focused test first, for example `pytest tests/test_client.py -q`, then
-the full suite.
+the full suite. `tests/test_n8n_workflows.py` runs the Code nodes of the n8n workflows under
+`node` (skipped when `node` is not on `PATH`).
 
 ## Commit & Pull Request Guidelines
 
@@ -205,7 +240,10 @@ Record architectural changes in `docs/adr/`. HTTP deployment guidance is in
 `src/bunkerweb_mcp/data/skills/` is a byte-for-byte copy of the `skills/` tree of
 `bunkerity/bunkerweb-skills`, pinned by the commit in `SKILLS_REF`. Never edit it by hand;
 formatters skip it. To bump: `python scripts/sync_skills.py --ref <40-hex sha>`. CI runs
-`python scripts/sync_skills.py --check` and fails on any drift.
+`python scripts/sync_skills.py --check` and fails on any drift. The same catalog feeds the
+`skill://` resources, the skills extension and the server instructions, so a bump needs no
+other change; the tests compare every manifest digest and size with the bytes `resources/read`
+returns.
 
 The `bunkerweb` skill is the operator guide for BunkerWeb itself (configuration, ModSecurity
 and CRS, antibot, bans, jobs, troubleshooting, migration); the server's `instructions` point
