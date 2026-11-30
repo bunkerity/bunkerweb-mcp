@@ -1,0 +1,49 @@
+tests/test_n8n_workflows.py
+  s_09177cd22e67a0::t_aa0ff90cc3a842 10,18,21-24,247-314,364-371
+  s_2ebada2073baea::t_1d6528b8cf8a92 231-246
+  s_30c2c7cc90ba2b::t_5699d1526ff34c 230,348-363
+  s_8f94cc4f44afd2::t_333bfdbd45c519 315-347
+  s_30c2c7cc90ba2b::t_ea5af2db1971ce 372-373
+n8n-workflows/MCP-Tool-ListBans.json
+  s_30c2c7cc90ba2b::t_4e158a0b5b8a6f 62
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "e44fa8ed85b869515d7a4d5584bc1f4879f9f80d",
+  "prompts": {},
+  "sessions": {
+    "s_09177cd22e67a0": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "aff05d82-f6cd-4830-a732-4951c9d4ed62",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "TheophileDiot <tdiot@bunkerity.com>"
+    },
+    "s_2ebada2073baea": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a22cf9-725f-7a42-9b98-d0182a5b2594",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "TheophileDiot <tdiot@bunkerity.com>"
+    },
+    "s_30c2c7cc90ba2b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e58c99cc-beb1-4738-98ae-8a3425287dd6",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "TheophileDiot <tdiot@bunkerity.com>"
+    },
+    "s_8f94cc4f44afd2": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "3a36df47-4f08-493d-8d95-c5cdc068e3fa",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "TheophileDiot <tdiot@bunkerity.com>"
+    }
+  }
+}
