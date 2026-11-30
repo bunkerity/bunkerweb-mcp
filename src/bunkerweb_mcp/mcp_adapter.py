@@ -20,6 +20,7 @@ from .config import Settings
 from .exceptions import BunkerWebError, ToolExecutionError, ToolValidationError
 from .search_client import SearchMode
 from .skill_catalog import SKILL_URI_PREFIX, SkillEntry, load_skills
+from .skills_extension import BunkerWebSkills
 from .tools import Tools
 from .tools.paging import unbounded
 from .tools.registry import SEARCH_TOOL_DESCRIPTION, TOOL_EFFECTS, effect_for, tool_title
@@ -221,6 +222,7 @@ def create_fastmcp_server(settings: Settings, tools: Tools) -> MCPServer:
         version=__version__,
         instructions=_build_instructions(settings, with_skills=bool(skills)),
         cache_hints=dict.fromkeys(LIST_METHODS, LIST_CACHE_HINT),
+        extensions=[BunkerWebSkills(skills)] if skills else [],
     )
 
     # Register all tools from the tools registry
