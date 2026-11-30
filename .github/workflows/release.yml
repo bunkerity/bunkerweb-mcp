@@ -1,7 +1,8 @@
 name: Release
 
 # A tag push builds and retains every artifact (packages, wheel, sdist, multi-arch image by
-# digest), drafts the Release, then publishes in this order: Docker Hub tags, PyPI, MCP registry.
+# digest), drafts the Release and checks what the MCP registry would refuse (`registry-precheck`),
+# then publishes in this order: Docker Hub tags, PyPI, MCP registry.
 # `finalize` verifies everything and only then undrafts. A failed job is re-run from the Actions
 # page; never cut a new tag. After a manual registry publish, run this workflow by hand
 # (workflow_dispatch, input `tag`): only `finalize` runs.
@@ -261,9 +262,37 @@ jobs:
           draft: true
           prerelease: ${{ contains(needs.verify-version.outputs.version, '-') }}
 
+  # Everything the MCP Registry would refuse at the last step, found before the image is tagged
+  # or PyPI is uploaded (scripts/check_registry.py). The image is public and read anonymously.
+  registry-precheck:
+    if: github.event_name == 'push'
+    needs: [python-dist, image-build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download dist
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: python-dist
+          path: dist
+
+      - name: server.json, image labels and Python metadata meet the registry's rules
+        env:
+          DIGEST: ${{ needs.image-build.outputs.digest }}
+        run: |
+          python3 scripts/check_registry.py server.json --dist dist \
+            --image "docker.io/bunkerity/bunkerweb-mcp@${DIGEST}"
+
   image-publish:
     if: github.event_name == 'push'
-    needs: [verify-version, draft-release, image-build]
+    needs: [verify-version, draft-release, image-build, registry-precheck]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     # One tagging run at a time, so two releases never race on the mutable tags.

@@ -202,15 +202,23 @@ run of the package matrix on it, then an annotated tag `v<version>`. The tag pus
    digest with no tag). `attest` signs the packages and Python files, and `draft-release` first
    checks that its assets are exactly the 22 packages, one wheel and one sdist (anything else
    fails the job), then creates a **draft** Release holding them, `SHA256SUMS` and
-   `image-digest.txt`.
-4. **Then it publishes, each step after the one before:** `image-publish` tags the retained digest.
-   It runs one at a time (`concurrency`, no cancel), and `scripts/image_tags.py` decides the tags
-   from the repository's git tags: `<version>` always, `<major>.<minor>` only when this is the
-   highest stable `vX.Y.Z` in its minor, `<major>` only when it is the highest in its major,
-   `latest` only when it is the highest overall, so re-running an old release never moves them
-   back. A pre-release gets only its own tag. Then `pypi` uploads with `skip-existing`,
-   `pypi-verify` checks PyPI serves exactly the retained wheel and sdist, `registry` publishes
-   `server.json` with a pinned `mcp-publisher`.
+   `image-digest.txt`. `registry-precheck` (read-only, no secrets, runs beside `draft-release`)
+   calls `scripts/check_registry.py` on `server.json`, the retained wheel and sdist and the
+   retained image digest, and fails the run before anything is published when the MCP Registry
+   would refuse them. The registry applies its package rules only at publish time and
+   `mcp-publisher validate` skips them, so the script mirrors the rules that need no call to the
+   registry, from `oci.go`, `pypi.go` and `mcpname.go` at the pinned `mcp-publisher` tag. When the
+   registry changes a rule, update the script, `tests/test_check_registry.py` and the pinned
+   `mcp-publisher` together. By hand against a published release:
+   `python scripts/check_registry.py server.json --dist <dir> --image <repo>@sha256:<digest>`.
+4. **Then it publishes, each step after the one before:** `image-publish`, which waits for
+   `registry-precheck`, tags the retained digest. It runs one at a time (`concurrency`, no cancel),
+   and `scripts/image_tags.py` decides the tags from the repository's git tags: `<version>`
+   always, `<major>.<minor>` only when this is the highest stable `vX.Y.Z` in its minor, `<major>`
+   only when it is the highest in its major, `latest` only when it is the highest overall, so
+   re-running an old release never moves them back. A pre-release gets only its own tag. Then
+   `pypi` uploads with `skip-existing`, `pypi-verify` checks PyPI serves exactly the retained wheel
+   and sdist, `registry` publishes `server.json` with a pinned `mcp-publisher`.
 5. **`finalize` undrafts last.** It downloads the draft's assets and runs
    `scripts/verify_release.py`: the draft holds exactly the 22 packages, wheel, sdist,
    `SHA256SUMS` and `image-digest.txt`, and `SHA256SUMS` lists exactly the 22 packages, wheel and

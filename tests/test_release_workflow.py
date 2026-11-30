@@ -61,6 +61,7 @@ def test_expected_jobs_exist(jobs: dict[str, dict[str, Any]]) -> None:
         "attest",
         "image-build",
         "draft-release",
+        "registry-precheck",
         "image-publish",
         "pypi",
         "pypi-verify",
@@ -81,7 +82,7 @@ def test_package_jobs_use_the_reusable_workflow(jobs: dict[str, dict[str, Any]])
 def test_the_registry_chain_is_ordered(jobs: dict[str, dict[str, Any]]) -> None:
     assert {"plumber", "packages", "verify-version"} <= needs(jobs["image-build"])
     assert {"plumber", "verify-version", "attest", "image-build"} <= needs(jobs["draft-release"])
-    assert {"draft-release", "image-build"} <= needs(jobs["image-publish"])
+    assert {"draft-release", "image-build", "registry-precheck"} <= needs(jobs["image-publish"])
     assert "image-publish" in needs(jobs["pypi"])
     assert "pypi" in needs(jobs["pypi-verify"])
     assert "pypi-verify" in needs(jobs["registry"])
@@ -206,3 +207,30 @@ def test_image_publish_takes_its_tags_from_the_script(jobs: dict[str, dict[str, 
     assert "scripts/image_tags.py" in body
     assert ":latest" not in body
     assert "BASH_REMATCH" not in body
+
+
+def test_the_registry_precheck_runs_before_anything_is_published(
+    jobs: dict[str, dict[str, Any]],
+) -> None:
+    job = jobs["registry-precheck"]
+    assert {"python-dist", "image-build"} <= needs(job)
+    assert "registry-precheck" in needs(jobs["image-publish"])
+    publishing = {"image-publish", "pypi", "pypi-verify", "registry", "finalize"}
+    assert not publishing & needs(job)
+    assert job["permissions"] == {"contents": "read"}
+    body = text(job)
+    assert "secrets." not in body
+    assert "docker/login-action" not in body
+
+
+def test_the_registry_precheck_checks_the_retained_files_and_digest(
+    jobs: dict[str, dict[str, Any]],
+) -> None:
+    job = jobs["registry-precheck"]
+    check = next(s for s in steps(job) if "check_registry.py" in s.get("run", ""))
+    assert check["env"]["DIGEST"] == "${{ needs.image-build.outputs.digest }}"
+    assert "${{" not in check["run"]
+    for argument in ("server.json", "--dist dist", "docker.io/bunkerity/bunkerweb-mcp@${DIGEST}"):
+        assert argument in check["run"]
+    download = [s for s in steps(job) if "download-artifact" in s.get("uses", "")]
+    assert [d["with"]["name"] for d in download] == ["python-dist"]

@@ -2,6 +2,7 @@
 
 import json
 import re
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -11,6 +12,10 @@ from jsonschema import Draft7Validator
 import bunkerweb_mcp
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+
+import check_registry  # noqa: E402  (a script, not a package: found through the path above)
+
 SERVER_NAME = "io.github.bunkerity/bunkerweb-mcp"
 ALLOWED_HOSTS = "localhost,localhost:8080,127.0.0.1,127.0.0.1:8080"
 # Vendored copy of the schema named by server.json's "$schema" (tests must not hit the network).
@@ -89,6 +94,11 @@ def test_oci_package_has_no_registry_fields(server: dict[str, Any]) -> None:
     """The registry refuses an OCI package with registryBaseUrl, version or fileSha256."""
     package = _package(server, "oci")
     assert {"registryBaseUrl", "version", "fileSha256"}.isdisjoint(package)
+
+
+def test_registry_package_rules_pass(server: dict[str, Any]) -> None:
+    """The release runs these rules (scripts/check_registry.py) before anything is published."""
+    assert check_registry.check_server_json(server) == []
 
 
 def test_oci_transport_sends_the_shared_token(server: dict[str, Any]) -> None:
