@@ -184,20 +184,26 @@ hygiene, and Ruff.
 
 ### Releasing
 
-A release is a version bump, green CI on that commit (`release.yml` runs no tests), then an
-annotated tag `v<version>`. The tag push runs `.github/workflows/release.yml`.
+A release is a version bump, green CI on that commit (`release.yml` runs no tests), a full manual
+run of the package matrix on it, then an annotated tag `v<version>`. The tag push runs
+`.github/workflows/release.yml`.
 
 1. **Bump the version in two files.** `__version__` in `src/bunkerweb_mcp/__init__.py`, and in
    `server.json` the top-level `version`, each `packages[].version` and the tag of the `oci`
    `identifier`. `scripts/check_release_version.py` fails the run before anything is published
    unless the tag, `__version__`, the built wheel's `METADATA` and every `server.json` field agree.
-2. **The workflow builds and retains everything first.** `python-dist` (wheel and sdist),
+2. **Run the full package matrix by hand on the bump commit, before tagging.** CI builds only
+   ubuntu-noble and rhel-8 on amd64, so push the commit and run
+   `gh workflow run packages.yml -f version=<version>` (it has a `workflow_dispatch` trigger with
+   the same `version` and `targets` inputs as the `workflow_call` one; empty `targets` is all 22).
+   Tag only once all 22 targets build and upload their `pkg-<distro>-<arch>-<version>` artifacts.
+3. **The workflow builds and retains everything first.** `python-dist` (wheel and sdist),
    `packages.yml` (the 22 deb and rpm files), and `image-build` (the multi-arch image, pushed by
    digest with no tag). `attest` signs the packages and Python files, and `draft-release` first
    checks that its assets are exactly the 22 packages, one wheel and one sdist (anything else
    fails the job), then creates a **draft** Release holding them, `SHA256SUMS` and
    `image-digest.txt`.
-3. **Then it publishes, each step after the one before:** `image-publish` tags the retained digest.
+4. **Then it publishes, each step after the one before:** `image-publish` tags the retained digest.
    It runs one at a time (`concurrency`, no cancel), and `scripts/image_tags.py` decides the tags
    from the repository's git tags: `<version>` always, `<major>.<minor>` only when this is the
    highest stable `vX.Y.Z` in its minor, `<major>` only when it is the highest in its major,
@@ -205,7 +211,7 @@ annotated tag `v<version>`. The tag push runs `.github/workflows/release.yml`.
    back. A pre-release gets only its own tag. Then `pypi` uploads with `skip-existing`,
    `pypi-verify` checks PyPI serves exactly the retained wheel and sdist, `registry` publishes
    `server.json` with a pinned `mcp-publisher`.
-4. **`finalize` undrafts last.** It downloads the draft's assets and runs
+5. **`finalize` undrafts last.** It downloads the draft's assets and runs
    `scripts/verify_release.py`: the draft holds exactly the 22 packages, wheel, sdist,
    `SHA256SUMS` and `image-digest.txt`, and `SHA256SUMS` lists exactly the 22 packages, wheel and
    sdist; every attestation comes from `release.yml` on `refs/tags/<tag>`; the image tag matches

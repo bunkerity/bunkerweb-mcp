@@ -1,8 +1,10 @@
 name: Packages
 
 # Builds the deb and rpm packages. Reusable: ci.yml calls it for the smoke test and release.yml
-# for the release. Each (distribution, architecture) target is staged with that distribution's
-# own Python (packaging/linux/Dockerfile-<name>), then packed by the pinned fpm image.
+# for the release. It also runs by hand (`gh workflow run packages.yml -f version=0.8.0`), so the
+# whole matrix can be proven on the bump commit before the tag. Each (distribution, architecture)
+# target is staged with that distribution's own Python (packaging/linux/Dockerfile-<name>), then
+# packed by the pinned fpm image.
 #
 # Inputs:
 #   version  package version, metadata only (the code is the wheel built from the checkout)
@@ -13,6 +15,17 @@ name: Packages
 
 on:
   workflow_call:
+    inputs:
+      version:
+        description: Package version, for example 0.7.0 or 0.0.1
+        type: string
+        required: true
+      targets:
+        description: 'JSON list of {"distro", "arch"}; empty means every distribution and architecture'
+        type: string
+        required: false
+        default: ""
+  workflow_dispatch:
     inputs:
       version:
         description: Package version, for example 0.7.0 or 0.0.1
