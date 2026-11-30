@@ -1,0 +1,21 @@
+server.json
+  s_cbbaa1947557a6::t_b7bb3b50060cb8 6,17,38
+src/bunkerweb_mcp/__init__.py
+  s_cbbaa1947557a6::t_b7bb3b50060cb8 7
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "dfc10ad0a026d738976ba9d130ee7d644cfc2e87",
+  "prompts": {},
+  "sessions": {
+    "s_cbbaa1947557a6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "91085a1d-70a3-4200-a0ec-6bdf55d7db77",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "TheophileDiot <tdiot@bunkerity.com>"
+    }
+  }
+}
