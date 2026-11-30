@@ -2,9 +2,11 @@
 
 import json
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from mcp.server.mcpserver.exceptions import ToolError
 
 from bunkerweb_mcp.config import Settings
 from bunkerweb_mcp.mcp_adapter import (
@@ -55,7 +57,18 @@ async def test_registered_tools_carry_annotations() -> None:
     for name in ("update_service", "create_config", "create_configs_from_files"):
         assert by_name[name].annotations.destructive_hint is True
     assert by_name["search_bunkerweb_docs"].annotations.read_only_hint is True
-    assert all(tool.annotations.idempotent_hint is None for tool in by_name.values())
+    assert {n for n, t in by_name.items() if t.annotations.idempotent_hint} == {
+        "delete_service",
+        "delete_instances",
+        "delete_configs",
+        "uninstall_plugin",
+        "delete_cache_files",
+    }
+    assert by_name["create_service"].annotations.idempotent_hint is False
+    assert by_name["get_service"].annotations.idempotent_hint is None
+    assert all(tool.annotations.open_world_hint is not None for tool in by_name.values())
+    assert by_name["search_bunkerweb_docs"].annotations.open_world_hint is True
+    assert by_name["get_service"].annotations.open_world_hint is False
 
 
 class StubFieldInfo:
@@ -389,6 +402,160 @@ async def test_resources_resolve_after_rename(monkeypatch: pytest.MonkeyPatch) -
         contents = list(await server.read_resource(uri))
         assert contents, uri
         json.loads(contents[0].content), uri
+
+
+# --- Tool surface: titles, approval meta, instructions, cache hints, steering, resources ---------
+
+APPROVAL_TOOLS = {
+    "create_api_token",
+    "install_plugins",
+    "uninstall_plugin",
+    "delete_service",
+    "delete_instances",
+    "stop_instances",
+    "update_global_config",
+    "delete_configs",
+}
+
+
+@pytest.mark.asyncio
+async def test_registered_tools_carry_titles_and_meta() -> None:
+    settings = Settings(SEARCH_MODE="remote", MCP_ENABLE_SKILLS=False)
+    server = create_fastmcp_server(settings, Tools(SimpleNamespace()))  # type: ignore[arg-type]
+    by_name = {tool.name: tool for tool in await server.list_tools()}
+
+    assert by_name["list_services"].title == "List services"
+    assert by_name["ban_ips"].title == "Ban IPs"
+    assert by_name["search_bunkerweb_docs"].title == "Search BunkerWeb docs"
+    assert all(tool.title for tool in by_name.values())
+    approval = {
+        name
+        for name, tool in by_name.items()
+        if (tool.meta or {}).get("anthropic/requiresUserInteraction") is True
+    }
+    assert approval == APPROVAL_TOOLS
+    assert by_name["get_global_config"].meta == {"anthropic/maxResultSizeChars": 100_000}
+    assert by_name["ping_api"].meta is None
+
+
+def _failing_callable(error: Exception, name: str = "get_service") -> Any:
+    async def handler(params: Any) -> dict[str, Any]:
+        raise error
+
+    return _build_tool_callable(
+        name=name,
+        params_model=StubParamsModel,  # type: ignore[arg-type]
+        description="d",
+        handler=handler,
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("status", "fragment"),
+    [
+        (400, "input schema"),
+        (422, "input schema"),
+        (401, "docs/security.md"),
+        (403, "docs/security.md"),
+        (404, "list_services"),
+        (409, "update_* tool"),
+        (429, "diagnose_bunkerweb"),
+        (500, "diagnose_bunkerweb"),
+        (502, "diagnose_bunkerweb"),
+        (None, "diagnose_bunkerweb"),
+    ],
+)
+async def test_upstream_errors_carry_one_steering_hint(status: int | None, fragment: str) -> None:
+    from bunkerweb_mcp.exceptions import BunkerWebError
+
+    tool = _failing_callable(BunkerWebError("upstream said no", status=status))
+
+    with pytest.raises(ToolError) as caught:
+        await tool()
+
+    message = str(caught.value)
+    assert message.startswith("upstream said no")
+    assert "Hint:" in message
+    assert fragment in message
+    assert message.count("Hint:") == 1
+
+
+@pytest.mark.asyncio
+async def test_conflict_on_create_names_the_update_tool() -> None:
+    from bunkerweb_mcp.exceptions import BunkerWebError
+
+    for name, update_tool in (
+        ("create_service", "update_service"),
+        ("create_instance", "update_instance"),
+        ("create_config", "update_config"),
+    ):
+        with pytest.raises(ToolError, match=update_tool):
+            await _failing_callable(BunkerWebError("exists", status=409), name)()
+
+
+@pytest.mark.asyncio
+async def test_install_plugins_conflict_inspects_before_removing() -> None:
+    from bunkerweb_mcp.exceptions import BunkerWebError
+
+    with pytest.raises(ToolError) as caught:
+        await _failing_callable(BunkerWebError("exists", status=409), "install_plugins")()
+    message = str(caught.value)
+    assert "list_plugins" in message
+    assert "uninstall_plugin" not in message
+
+
+@pytest.mark.asyncio
+async def test_validation_and_execution_errors_get_hints() -> None:
+    from bunkerweb_mcp.exceptions import ToolExecutionError, ToolValidationError
+
+    with pytest.raises(ToolError, match="input schema"):
+        await _failing_callable(ToolValidationError("bad"))()
+    with pytest.raises(ToolError, match="diagnose_bunkerweb"):
+        await _failing_callable(ToolExecutionError("boom"))()
+
+
+@pytest.mark.asyncio
+async def test_hint_names_the_list_tool_that_matches_the_failing_tool() -> None:
+    from bunkerweb_mcp.exceptions import BunkerWebError
+
+    async def handler(params: Any) -> dict[str, Any]:
+        raise BunkerWebError("missing", status=404)
+
+    for name, list_tool in (
+        ("get_instance", "list_instances"),
+        ("delete_configs", "list_configs"),
+        ("uninstall_plugin", "list_plugins"),
+        ("get_cache_file", "list_cache_files"),
+        ("unknown_tool", "matching list_"),
+    ):
+        tool = _build_tool_callable(
+            name=name,
+            params_model=StubParamsModel,  # type: ignore[arg-type]
+            description="d",
+            handler=handler,
+        )
+        with pytest.raises(ToolError, match=list_tool):
+            await tool()
+
+
+@pytest.mark.asyncio
+async def test_hint_survives_secret_redaction() -> None:
+    from bunkerweb_mcp.exceptions import BunkerWebError
+    from bunkerweb_mcp.redaction import RedactionPolicy
+
+    client = SimpleNamespace(
+        get_service=AsyncMock(side_effect=BunkerWebError("token=hunter2 leaked", status=404))
+    )
+    settings = Settings(SEARCH_MODE="disabled", MCP_ENABLE_SKILLS=False)
+    server = create_fastmcp_server(settings, Tools(client, redaction=RedactionPolicy()))  # type: ignore[arg-type]
+
+    with pytest.raises(ToolError) as caught:
+        await server.call_tool("get_service", {"service": "x"})
+
+    message = str(caught.value)
+    assert "hunter2" not in message
+    assert "list_services" in message
 
 
 @pytest.mark.asyncio

@@ -802,7 +802,7 @@ async def test_invalid_upstream_payload_is_generic(
         with pytest.raises(ToolError) as excinfo:
             await server.call_tool("get_global_config", {})
 
-    assert str(excinfo.value).endswith("Unexpected tool execution error")
+    assert "Unexpected tool execution error Hint: run diagnose_bunkerweb" in str(excinfo.value)
     assert UPSTREAM_SECRET not in str(excinfo.value)
     _assert_nothing_logged(caplog)
 

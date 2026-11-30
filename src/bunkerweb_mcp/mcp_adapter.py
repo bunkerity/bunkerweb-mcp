@@ -20,9 +20,77 @@ from .exceptions import BunkerWebError, ToolExecutionError, ToolValidationError
 from .skill_catalog import SKILL_URI_PREFIX, SkillEntry, load_skills
 from .tools import Tools
 from .tools.paging import unbounded
-from .tools.registry import SEARCH_TOOL_DESCRIPTION, effect_for
+from .tools.registry import SEARCH_TOOL_DESCRIPTION, effect_for, tool_title
 
 ToolHandler = Callable[[BaseModel], Awaitable[dict[str, Any]]]
+
+_HINT_PARAMETERS = "Hint: check the arguments against the tool's input schema."
+_HINT_CREDENTIALS = (
+    "Hint: BunkerWeb rejected the server's credentials or the caller's permissions; "
+    "see docs/security.md."
+)
+_HINT_DIAGNOSE = "Hint: run diagnose_bunkerweb to check the API, authentication and instances."
+_HINT_FIND = "Hint: find valid identifiers with {tool}."
+_HINT_CONFLICT = (
+    "Hint: the item already exists or conflicts; change it with {tool} when writes are enabled."
+)
+# Not an update hint: uninstall_plugin would remove the plugin that is already installed.
+_HINT_PLUGIN_CONFLICT = (
+    "Hint: a plugin with this ID is already installed; inspect it with list_plugins first."
+)
+
+# The list tool that returns the identifiers a failing tool was given.
+_LIST_TOOL_FOR = {
+    "get_service": "list_services",
+    "create_service": "list_services",
+    "update_service": "list_services",
+    "delete_service": "list_services",
+    "create_config": "list_services",
+    "get_instance": "list_instances",
+    "ping_instances": "list_instances",
+    "stop_instances": "list_instances",
+    "update_instance": "list_instances",
+    "delete_instances": "list_instances",
+    "reload_instances": "list_instances",
+    "get_config": "list_configs",
+    "update_config": "list_configs",
+    "delete_configs": "list_configs",
+    "update_config_from_file": "list_configs",
+    "create_configs_from_files": "list_services",
+    "uninstall_plugin": "list_plugins",
+    "get_cache_file": "list_cache_files",
+    "delete_cache_files": "list_cache_files",
+    "unban_ips": "list_bans",
+    "run_jobs": "list_jobs",
+}
+# The write tool that changes an item a create tool found already there.
+_UPDATE_TOOL_FOR = {
+    "create_service": "update_service",
+    "create_instance": "update_instance",
+    "create_config": "update_config",
+}
+
+
+def _steering_hint(name: str, exc: Exception) -> str:
+    """Return one static sentence telling the agent what to do after this failure.
+
+    It depends only on the HTTP status and the tool name, never on upstream text, so it
+    survives ``BUNKERWEB_REDACT_SECRETS``, which withholds the upstream message.
+    """
+    if isinstance(exc, ToolValidationError):
+        return _HINT_PARAMETERS
+    status = exc.status if isinstance(exc, BunkerWebError) else None
+    if status in (400, 422):
+        return _HINT_PARAMETERS
+    if status in (401, 403):
+        return _HINT_CREDENTIALS
+    if status == 404:
+        return _HINT_FIND.format(tool=_LIST_TOOL_FOR.get(name, "the matching list_* tool"))
+    if status == 409 and name == "install_plugins":
+        return _HINT_PLUGIN_CONFLICT
+    if status == 409:
+        return _HINT_CONFLICT.format(tool=_UPDATE_TOOL_FOR.get(name, "the matching update_* tool"))
+    return _HINT_DIAGNOSE
 
 
 def _build_tool_callable(
@@ -39,7 +107,7 @@ def _build_tool_callable(
         try:
             return await handler(params)
         except (BunkerWebError, ToolValidationError, ToolExecutionError) as exc:
-            raise ToolError(str(exc)) from exc
+            raise ToolError(f"{exc} {_steering_hint(name, exc)}") from exc
 
     parameters: list[inspect.Parameter] = []
     for field_name, field_info in params_model.model_fields.items():
@@ -92,6 +160,7 @@ def create_fastmcp_server(settings: Settings, tools: Tools) -> MCPServer:
 
     # Register all tools from the tools registry
     for name, params_model, handler, description, prompt_text in tools.iter_registered():
+        effect = effect_for(name)
         tool_fn = _build_tool_callable(
             name=name,
             params_model=params_model,
@@ -102,7 +171,9 @@ def create_fastmcp_server(settings: Settings, tools: Tools) -> MCPServer:
             tool_fn,
             name=name,
             description=description,
-            annotations=effect_for(name).annotations(),
+            title=tool_title(name),
+            annotations=effect.annotations(),
+            meta=effect.meta(),
             structured_output=False,
         )
         if prompt_text:
@@ -362,11 +433,14 @@ def _register_search_tool(server: MCPServer, settings: Settings) -> None:
             raise
 
     # Register the tool
+    effect = effect_for("search_bunkerweb_docs")
     server.add_tool(
         search_bunkerweb_docs,
         name="search_bunkerweb_docs",
         description=SEARCH_TOOL_DESCRIPTION,
-        annotations=effect_for("search_bunkerweb_docs").annotations(),
+        title=tool_title("search_bunkerweb_docs"),
+        annotations=effect.annotations(),
+        meta=effect.meta(),
     )
 
     logger.info("Registered search_bunkerweb_docs tool (remote mode)")

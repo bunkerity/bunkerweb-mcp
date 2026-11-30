@@ -127,14 +127,59 @@ SEARCH_TOOL_DESCRIPTION = (
 
 @dataclass(frozen=True)
 class ToolEffect:
+    """What a tool does to its environment, as MCP annotations and Anthropic `_meta` hints.
+
+    Attributes:
+        read_only: The tool changes nothing.
+        destructive: A write may overwrite or delete existing state.
+        idempotent: A repeat call with the same arguments has no further effect. Set only where
+            the BunkerWeb router rejects the repeat before it mutates anything.
+        open_world: The tool reads outside BunkerWeb's own API (log files, the docs service).
+        needs_approval: Hosts that honour `anthropic/requiresUserInteraction` ask a human first.
+        max_result_chars: Raises the host's spill-to-file threshold for this tool's results.
+    """
+
     read_only: bool
     destructive: bool
+    idempotent: bool = False
+    open_world: bool = False
+    needs_approval: bool = False
+    max_result_chars: int | None = None
 
     def annotations(self) -> ToolAnnotations:
         if self.read_only:
-            return ToolAnnotations(read_only_hint=True)
-        return ToolAnnotations(read_only_hint=False, destructive_hint=self.destructive)
+            return ToolAnnotations(read_only_hint=True, open_world_hint=self.open_world)
+        return ToolAnnotations(
+            read_only_hint=False,
+            destructive_hint=self.destructive,
+            idempotent_hint=self.idempotent,
+            open_world_hint=self.open_world,
+        )
 
+    def meta(self) -> dict[str, Any] | None:
+        """Return the tool's `_meta` block, or None when no hint applies."""
+        meta: dict[str, Any] = {}
+        if self.needs_approval:
+            meta["anthropic/requiresUserInteraction"] = True
+        if self.max_result_chars is not None:
+            meta["anthropic/maxResultSizeChars"] = self.max_result_chars
+        return meta or None
+
+
+_TITLE_WORDS = {"api": "API", "bunkerweb": "BunkerWeb", "ips": "IPs"}
+
+
+def tool_title(name: str) -> str:
+    """Return a human-readable title for a verb_noun tool name (`list_services` -> `List services`)."""
+    words = [_TITLE_WORDS.get(word, word) for word in name.split("_")]
+    words[0] = words[0].capitalize()
+    return " ".join(words)
+
+
+# Both exceed the host's 50,000-character spill threshold with full=true and methods=true: the
+# core plugin.json files declare 478 settings, about 63,000 characters for the global scope and
+# 55,000 for the multisite scope (default, value, method, template per setting, compact JSON).
+_LARGE_RESULT_CHARS = 100_000
 
 TOOL_EFFECTS: dict[str, ToolEffect] = {
     "ping_api": ToolEffect(read_only=True, destructive=False),
@@ -143,39 +188,51 @@ TOOL_EFFECTS: dict[str, ToolEffect] = {
     "get_instance": ToolEffect(read_only=True, destructive=False),
     "list_bans": ToolEffect(read_only=True, destructive=False),
     "list_services": ToolEffect(read_only=True, destructive=False),
-    "get_service": ToolEffect(read_only=True, destructive=False),
-    "get_global_config": ToolEffect(read_only=True, destructive=False),
+    "get_service": ToolEffect(
+        read_only=True, destructive=False, max_result_chars=_LARGE_RESULT_CHARS
+    ),
+    "get_global_config": ToolEffect(
+        read_only=True, destructive=False, max_result_chars=_LARGE_RESULT_CHARS
+    ),
     "list_configs": ToolEffect(read_only=True, destructive=False),
     "get_config": ToolEffect(read_only=True, destructive=False),
     "list_plugins": ToolEffect(read_only=True, destructive=False),
     "list_cache_files": ToolEffect(read_only=True, destructive=False),
     "get_cache_file": ToolEffect(read_only=True, destructive=False),
     "list_jobs": ToolEffect(read_only=True, destructive=False),
-    "list_logs": ToolEffect(read_only=True, destructive=False),
-    "read_log": ToolEffect(read_only=True, destructive=False),
-    "search_bunkerweb_docs": ToolEffect(read_only=True, destructive=False),
+    "list_logs": ToolEffect(read_only=True, destructive=False, open_world=True),
+    "read_log": ToolEffect(read_only=True, destructive=False, open_world=True),
+    "search_bunkerweb_docs": ToolEffect(read_only=True, destructive=False, open_world=True),
     "diagnose_bunkerweb": ToolEffect(read_only=True, destructive=False),
-    "create_api_token": ToolEffect(read_only=False, destructive=False),
+    "create_api_token": ToolEffect(read_only=False, destructive=False, needs_approval=True),
     "create_instance": ToolEffect(read_only=False, destructive=False),
     "ban_ips": ToolEffect(read_only=False, destructive=False),
     "create_service": ToolEffect(read_only=False, destructive=False),
     "run_jobs": ToolEffect(read_only=False, destructive=False),
     "create_config": ToolEffect(read_only=False, destructive=True),
     "create_configs_from_files": ToolEffect(read_only=False, destructive=True),
-    "stop_instances": ToolEffect(read_only=False, destructive=True),
+    "stop_instances": ToolEffect(read_only=False, destructive=True, needs_approval=True),
     "update_instance": ToolEffect(read_only=False, destructive=True),
-    "delete_instances": ToolEffect(read_only=False, destructive=True),
+    "delete_instances": ToolEffect(
+        read_only=False, destructive=True, needs_approval=True, idempotent=True
+    ),
     "reload_instances": ToolEffect(read_only=False, destructive=True),
     "unban_ips": ToolEffect(read_only=False, destructive=True),
     "update_service": ToolEffect(read_only=False, destructive=True),
-    "delete_service": ToolEffect(read_only=False, destructive=True),
-    "update_global_config": ToolEffect(read_only=False, destructive=True),
+    "delete_service": ToolEffect(
+        read_only=False, destructive=True, needs_approval=True, idempotent=True
+    ),
+    "update_global_config": ToolEffect(read_only=False, destructive=True, needs_approval=True),
     "update_config": ToolEffect(read_only=False, destructive=True),
-    "delete_configs": ToolEffect(read_only=False, destructive=True),
+    "delete_configs": ToolEffect(
+        read_only=False, destructive=True, needs_approval=True, idempotent=True
+    ),
     "update_config_from_file": ToolEffect(read_only=False, destructive=True),
-    "install_plugins": ToolEffect(read_only=False, destructive=True),
-    "uninstall_plugin": ToolEffect(read_only=False, destructive=True),
-    "delete_cache_files": ToolEffect(read_only=False, destructive=True),
+    "install_plugins": ToolEffect(read_only=False, destructive=True, needs_approval=True),
+    "uninstall_plugin": ToolEffect(
+        read_only=False, destructive=True, needs_approval=True, idempotent=True
+    ),
+    "delete_cache_files": ToolEffect(read_only=False, destructive=True, idempotent=True),
 }
 
 

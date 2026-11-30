@@ -1181,6 +1181,77 @@ def test_read_only_tool_set() -> None:
     assert names == expected | {"diagnose_bunkerweb"}
 
 
+# --- Tool surface: effect hints, approval meta, titles, bounded lists ---------------------------
+
+APPROVAL_TOOLS = {
+    "create_api_token",
+    "install_plugins",
+    "uninstall_plugin",
+    "delete_service",
+    "delete_instances",
+    "stop_instances",
+    "update_global_config",
+    "delete_configs",
+}
+# A repeat call changes nothing more: the router answers 404 before it mutates anything
+# (services.py:222, instances.py:297, configs.py:412, plugins.py:134, cache.py:231-251).
+IDEMPOTENT_TOOLS = {
+    "delete_service",
+    "delete_instances",
+    "delete_configs",
+    "uninstall_plugin",
+    "delete_cache_files",
+}
+
+
+def test_effect_annotations_carry_every_hint() -> None:
+    read = effect_for("get_service").annotations()
+    assert (read.read_only_hint, read.open_world_hint, read.idempotent_hint) == (True, False, None)
+    write = effect_for("delete_service").annotations()
+    assert write.read_only_hint is False
+    assert write.destructive_hint is True
+    assert write.idempotent_hint is True
+    assert write.open_world_hint is False
+    assert effect_for("ban_ips").annotations().idempotent_hint is False
+    assert effect_for("read_log").annotations().open_world_hint is True
+
+
+def test_effect_values_are_pinned() -> None:
+    assert {n for n, e in TOOL_EFFECTS.items() if e.needs_approval} == APPROVAL_TOOLS
+    assert {n for n, e in TOOL_EFFECTS.items() if e.idempotent} == IDEMPOTENT_TOOLS
+    assert {n for n, e in TOOL_EFFECTS.items() if e.open_world} == {
+        "read_log",
+        "list_logs",
+        "search_bunkerweb_docs",
+    }
+    assert {n: e.max_result_chars for n, e in TOOL_EFFECTS.items() if e.max_result_chars} == {
+        "get_global_config": 100_000,
+        "get_service": 100_000,
+    }
+    assert all(not TOOL_EFFECTS[name].read_only for name in APPROVAL_TOOLS | IDEMPOTENT_TOOLS)
+
+
+def test_effect_meta() -> None:
+    assert effect_for("delete_service").meta() == {"anthropic/requiresUserInteraction": True}
+    assert effect_for("get_global_config").meta() == {"anthropic/maxResultSizeChars": 100_000}
+    assert effect_for("ping_api").meta() is None
+    both = ToolEffect(read_only=False, destructive=True, needs_approval=True, max_result_chars=7)
+    assert both.meta() == {
+        "anthropic/requiresUserInteraction": True,
+        "anthropic/maxResultSizeChars": 7,
+    }
+
+
+def test_tool_titles_are_readable() -> None:
+    from bunkerweb_mcp.tools.registry import tool_title
+
+    assert tool_title("list_services") == "List services"
+    assert tool_title("ban_ips") == "Ban IPs"
+    assert tool_title("ping_api") == "Ping API"
+    assert tool_title("diagnose_bunkerweb") == "Diagnose BunkerWeb"
+    assert tool_title("search_bunkerweb_docs") == "Search BunkerWeb docs"
+
+
 @pytest.fixture
 def no_cache(monkeypatch: pytest.MonkeyPatch) -> Settings:
     settings = Settings(CACHE_ENABLED=False, SEARCH_MODE="disabled", MCP_ENABLE_SKILLS=False)
