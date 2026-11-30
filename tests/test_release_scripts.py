@@ -134,6 +134,17 @@ def test_version_check_fails_on_an_untagged_oci_identifier(tmp_path: Path) -> No
     assert _version_check(root) == 1
 
 
+def test_version_check_fails_on_a_stale_first_oci_tag(tmp_path: Path) -> None:
+    root = tmp_path / "repo"
+    _write_repo(root)
+    server = json.loads((root / "server.json").read_text())
+    stale = {**server["packages"][1], "identifier": "docker.io/bunkerity/bunkerweb-mcp:0.6.0"}
+    server["packages"].insert(1, stale)
+    (root / "server.json").write_text(json.dumps(server))
+    _write_wheel(root / "dist")
+    assert _version_check(root) == 1
+
+
 def test_version_check_needs_exactly_one_wheel(repo: Path) -> None:
     _write_wheel(repo / "dist", "0.6.0")
     assert _version_check(repo) == 1

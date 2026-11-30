@@ -46,8 +46,8 @@ def collect_versions(root: Path, dist: Path) -> dict[str, str]:
     found["wheel METADATA"] = wheel_version(dist)
     server = json.loads((root / "server.json").read_text(encoding="utf-8"))
     found["server.json version"] = server["version"]
-    for pkg in server["packages"]:
-        label = f"server.json {pkg['registryType']} package"
+    for index, pkg in enumerate(server["packages"]):
+        label = f"server.json packages[{index}] {pkg['registryType']} package"
         if "version" in pkg:
             found[f"{label} version"] = pkg["version"]
         if pkg["registryType"] == "oci":
