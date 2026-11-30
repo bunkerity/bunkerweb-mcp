@@ -1,0 +1,76 @@
+n8n-workflows/MCP-Tool-ListInstances.json
+  s_7dad16cef2347d::t_49d9d59b329d75 19-20,35-41
+n8n-workflows/README.md
+  s_7dad16cef2347d::t_43e55c4ac73684 107
+  s_7dad16cef2347d::t_2b31684ea7ce0a 51
+  s_7dad16cef2347d::t_d075f268d11e6f 46
+  s_7dad16cef2347d::t_ac9b27e11786d8 217,220
+  s_7dad16cef2347d::t_89ca53e45b6ca3 243-244,246,249-250
+  s_7dad16cef2347d::t_5bb0fd9574c90c 99
+  s_7dad16cef2347d::t_82a581302e6025 85,87-90,92-97,101-103
+  s_7dad16cef2347d::t_373e7e85126a2a 58-72
+  s_00601a2b8f0d0f::t_ebf243c2aca4dd 98,100,251
+n8n-workflows/MCP-Tool-ReloadConfig.json
+  s_7dad16cef2347d::t_49d9d59b329d75 19-20,35-41
+n8n-workflows/MCP-Tool-DeleteService.json
+  s_7dad16cef2347d::t_49d9d59b329d75 19-20,35-41
+n8n-workflows/MCP-Tool-UnbanIP.json
+  s_7dad16cef2347d::t_49d9d59b329d75 19-20,35-41
+n8n-workflows/MCP-Tool-SearchDocs.json
+  s_7dad16cef2347d::t_49d9d59b329d75 19-20,35-41
+n8n-workflows/MCP-Tool-GetService.json
+  s_7dad16cef2347d::t_49d9d59b329d75 19-20,35-41
+n8n-workflows/MCP-Tool-ListServices.json
+  s_e28aba69a4b102::t_cffe4afd2e0758 33
+  s_7dad16cef2347d::t_49d9d59b329d75 19-20,24-32,34-43,52-58,62
+n8n-workflows/MCP-Tool-UpdateService.json
+  s_7dad16cef2347d::t_49d9d59b329d75 19-20,35-41
+tests/test_n8n_workflows.py
+  s_7dad16cef2347d::t_66fffa89fca32b 1-146,150-261,296-307,309-334
+  s_7dad16cef2347d::t_58dff4c12ecbbe 308
+  s_e28aba69a4b102::t_cfb8024b3b4451 262-295
+  s_7dad16cef2347d::t_8c0b0272b004a8 147-149
+n8n-workflows/MCP-Tool-GlobalConfig.json
+  s_7dad16cef2347d::t_49d9d59b329d75 19-20,35-41
+n8n-workflows/MCP-Tool-CreateService.json
+  s_7dad16cef2347d::t_49d9d59b329d75 19-20,35-41
+n8n-workflows/MCP-Tool-BanIP.json
+  s_7dad16cef2347d::t_49d9d59b329d75 19-20,35-41
+n8n-workflows/MCP-Tool-ListBans.json
+  s_e28aba69a4b102::t_e11b487b5ee971 33
+  s_7dad16cef2347d::t_49d9d59b329d75 19-20,24-32,34-43,52-58,62
+"n8n-workflows/BunkerWeb AI Agent - MCP Integration.json"
+  s_7dad16cef2347d::t_49d9d59b329d75 240-241,263-269
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "0403e93f1ffeb60a487c73cb698157f3aef8b2d5",
+  "prompts": {},
+  "sessions": {
+    "s_00601a2b8f0d0f": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d0013df3-1e60-44ab-887d-0090809aa69a",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "TheophileDiot <tdiot@bunkerity.com>"
+    },
+    "s_7dad16cef2347d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "92951146-3650-4d58-9aed-50288bed4b03",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "TheophileDiot <tdiot@bunkerity.com>"
+    },
+    "s_e28aba69a4b102": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d3a3763e-8edd-4826-8c37-cf1920d4a219",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "TheophileDiot <tdiot@bunkerity.com>"
+    }
+  }
+}
