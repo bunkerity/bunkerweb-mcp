@@ -59,4 +59,6 @@ EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=10s --start-period=10s --retries=3 \
     CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8080/health', timeout=5).close()"]
 
-CMD ["sh", "-c", "uvicorn bunkerweb_mcp.main:app --host 0.0.0.0 --port 8080 --workers ${WORKERS}"]
+# Import main once first: its startup guard then fails the container once, instead of each of the
+# WORKERS processes dying and being respawned forever.
+CMD ["sh", "-c", "python -c \"import bunkerweb_mcp.main\" && exec uvicorn bunkerweb_mcp.main:app --host 0.0.0.0 --port 8080 --workers ${WORKERS}"]
