@@ -33,6 +33,7 @@ class StubSettings(SimpleNamespace):
     redact_secrets: bool = False
     redact_pattern: str | None = None
     read_only: bool = False
+    allow_unauthenticated: bool = False
 
     def get_websocket_token(self) -> str | None:
         """Get WebSocket token value for testing."""
@@ -384,10 +385,10 @@ async def test_websocket_non_ascii_token_rejected(app_fixture, token: str) -> No
     app, _, settings = app_fixture
     settings.websocket_token = "secret"
 
-    async with WebSocketSession(app, f"/ws?token={quote(token)}") as ws:
-        with pytest.raises(WebSocketDisconnect) as exc:
-            await ws.receive_text()
-        assert exc.value.code == 1008
+    with pytest.raises(WebSocketDisconnect) as exc:
+        async with WebSocketSession(app, f"/ws?token={quote(token)}"):
+            pass
+    assert exc.value.code == 1008
 
 
 @pytest.mark.asyncio
@@ -400,10 +401,10 @@ async def test_websocket_rejects_invalid_token(app_fixture) -> None:
 
     tools.handlers["echo"] = handler
 
-    async with WebSocketSession(app, "/ws?token=wrong") as ws:
-        with pytest.raises(WebSocketDisconnect) as exc:
-            await ws.receive_text()
-        assert exc.value.code == 1008
+    with pytest.raises(WebSocketDisconnect) as exc:
+        async with WebSocketSession(app, "/ws?token=wrong"):
+            pass
+    assert exc.value.code == 1008
 
 
 @pytest.mark.asyncio
@@ -423,9 +424,8 @@ async def test_websocket_executes_tool(app_fixture) -> None:
 
 
 @pytest.mark.asyncio
-async def test_websocket_handles_unknown_tool(app_fixture) -> None:
-    app, tools, settings = app_fixture
-    settings.websocket_token = None
+async def test_websocket_handles_unknown_tool(monkeypatch: pytest.MonkeyPatch) -> None:
+    app, tools, _ = _build_stubbed_app(monkeypatch, token=None, allow_unauthenticated=True)
     tools.handlers.clear()
 
     async with WebSocketSession(app, "/ws") as ws:
@@ -437,7 +437,11 @@ async def test_websocket_handles_unknown_tool(app_fixture) -> None:
 @pytest.mark.asyncio
 async def test_ws_rate_limit_follows_setting(monkeypatch: pytest.MonkeyPatch) -> None:
     app, _, _ = _build_stubbed_app(
-        monkeypatch, token=None, rate_limit_enabled=True, rate_limit_ws="2/minute"
+        monkeypatch,
+        token=None,
+        allow_unauthenticated=True,
+        rate_limit_enabled=True,
+        rate_limit_ws="2/minute",
     )
 
     async with WebSocketSession(app, "/ws") as ws:

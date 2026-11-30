@@ -57,8 +57,15 @@ class Settings(BaseSettings):
     )
     websocket_token: SecretStr | None = Field(
         default=None,
-        description="Optional shared-secret required by MCP WebSocket clients (masked in logs).",
+        description="Shared secret for /mcp, /rpc and /ws; HTTP refuses to start without it "
+        "unless MCP_READ_ONLY or MCP_ALLOW_UNAUTHENTICATED is true (masked in logs).",
         alias="BUNKERWEB_WEBSOCKET_TOKEN",
+    )
+    allow_unauthenticated: bool = Field(
+        default=False,
+        description="Let the HTTP server start with writes enabled and no token. "
+        "Anyone who reaches the port can then change BunkerWeb.",
+        alias="MCP_ALLOW_UNAUTHENTICATED",
     )
     log_level: str = Field(
         default="INFO",

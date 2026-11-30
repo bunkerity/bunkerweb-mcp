@@ -29,7 +29,7 @@ INITIALIZE = {
 
 @pytest.mark.asyncio
 async def test_initialize_reports_server_version(monkeypatch):
-    settings = Settings(CACHE_ENABLED=False, SEARCH_MODE="disabled")
+    settings = Settings(CACHE_ENABLED=False, SEARCH_MODE="disabled", MCP_ALLOW_UNAUTHENTICATED=True)
     monkeypatch.setattr("bunkerweb_mcp.main.get_settings", lambda: settings)
     app = create_app()
     async with (

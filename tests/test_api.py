@@ -310,7 +310,7 @@ async def test_read_only_rpc_and_ws_refuse_writes(
             "params": {"service": "integration.api.test", "variables": {"USE_REDIS": "yes"}},
         }
         async with httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=app), base_url="http://test"
+            transport=httpx.ASGITransport(app=app), base_url="http://localhost"
         ) as client:
             response = await client.post("/rpc", headers={"X-MCP-Token": "secret"}, json=payload)
             assert response.status_code == 404
@@ -325,7 +325,7 @@ async def test_read_only_rpc_and_ws_refuse_writes(
             assert response.status_code == 200
             assert response.json()["result"]["message"] == "pong"
 
-        async with WebSocketSession(app, "/ws?token=secret") as ws:
+        async with WebSocketSession(app, "/ws?token=secret", host="localhost") as ws:
             await ws.send_json(payload)
             message = await ws.receive_json()
             assert message["error"]["code"] == "unknown_tool"
@@ -338,7 +338,7 @@ async def test_read_only_rpc_and_ws_refuse_writes(
 @pytest.mark.asyncio
 async def test_tools_endpoint_returns_descriptors(app) -> None:
     async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app), base_url="http://test"
+        transport=httpx.ASGITransport(app=app), base_url="http://localhost"
     ) as client:
         response = await client.get("/tools", headers={"X-MCP-Token": "secret"})
     assert response.status_code == 200
@@ -367,7 +367,10 @@ async def test_tools_endpoint_returns_descriptors(app) -> None:
 @pytest.mark.parametrize("read_only", [False, True])
 async def test_tools_endpoint_lists_sdk_tool_schema(read_only: bool) -> None:
     settings = Settings(
-        SEARCH_MODE="remote", SEARCH_API_URL="http://search.invalid", MCP_READ_ONLY=read_only
+        SEARCH_MODE="remote",
+        SEARCH_API_URL="http://search.invalid",
+        MCP_READ_ONLY=read_only,
+        MCP_ALLOW_UNAUTHENTICATED=True,
     )
     with (
         patch("bunkerweb_mcp.main.get_settings", return_value=settings),
@@ -375,7 +378,7 @@ async def test_tools_endpoint_lists_sdk_tool_schema(read_only: bool) -> None:
     ):
         app = create_app()
     async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app), base_url="http://test"
+        transport=httpx.ASGITransport(app=app), base_url="http://localhost"
     ) as client:
         with patch.object(
             app.state.fastmcp,
@@ -434,7 +437,7 @@ async def test_tools_endpoint_lists_sdk_tool_schema(read_only: bool) -> None:
 @pytest.mark.asyncio
 async def test_rpc_requires_token(app) -> None:
     async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app), base_url="http://test"
+        transport=httpx.ASGITransport(app=app), base_url="http://localhost"
     ) as client:
         response = await client.post("/rpc", json={"id": "1", "tool": "ping_api", "params": {}})
     assert response.status_code == 401
@@ -444,7 +447,7 @@ async def test_rpc_requires_token(app) -> None:
 @pytest.mark.asyncio
 async def test_rpc_logs_metrics(app) -> None:
     async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app), base_url="http://test"
+        transport=httpx.ASGITransport(app=app), base_url="http://localhost"
     ) as client:
         with patch.object(LOGGER, "info") as info_mock:
             response = await client.post(
@@ -464,7 +467,7 @@ async def test_rpc_logs_metrics(app) -> None:
 @pytest.mark.asyncio
 async def test_rpc_ping_returns_payload(app) -> None:
     async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app), base_url="http://test"
+        transport=httpx.ASGITransport(app=app), base_url="http://localhost"
     ) as client:
         response = await client.post(
             "/rpc",
@@ -482,7 +485,7 @@ async def test_rpc_ping_returns_payload(app) -> None:
 @pytest.mark.asyncio
 async def test_rpc_list_services_returns_payload(app) -> None:
     async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app), base_url="http://test"
+        transport=httpx.ASGITransport(app=app), base_url="http://localhost"
     ) as client:
         response = await client.post(
             "/rpc",
@@ -501,7 +504,7 @@ async def test_rpc_list_services_returns_payload(app) -> None:
 @pytest.mark.asyncio
 async def test_rpc_list_bans_returns_payload(app) -> None:
     async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app), base_url="http://test"
+        transport=httpx.ASGITransport(app=app), base_url="http://localhost"
     ) as client:
         response = await client.post(
             "/rpc",
@@ -522,7 +525,7 @@ async def test_rpc_list_bans_returns_payload(app) -> None:
 @pytest.mark.asyncio
 async def test_rpc_ban_ip_returns_payload(app) -> None:
     async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app), base_url="http://test"
+        transport=httpx.ASGITransport(app=app), base_url="http://localhost"
     ) as client:
         response = await client.post(
             "/rpc",
@@ -545,7 +548,7 @@ async def test_rpc_ban_ip_returns_payload(app) -> None:
 @pytest.mark.asyncio
 async def test_rpc_unban_ip_returns_payload(app) -> None:
     async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app), base_url="http://test"
+        transport=httpx.ASGITransport(app=app), base_url="http://localhost"
     ) as client:
         response = await client.post(
             "/rpc",
@@ -568,7 +571,7 @@ async def test_rpc_unban_ip_returns_payload(app) -> None:
 @pytest.mark.asyncio
 async def test_rpc_list_instances_returns_payload(app) -> None:
     async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app), base_url="http://test"
+        transport=httpx.ASGITransport(app=app), base_url="http://localhost"
     ) as client:
         response = await client.post(
             "/rpc",
@@ -585,7 +588,7 @@ async def test_rpc_list_instances_returns_payload(app) -> None:
 @pytest.mark.asyncio
 async def test_rpc_reload_instances_returns_payload(app) -> None:
     async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app), base_url="http://test"
+        transport=httpx.ASGITransport(app=app), base_url="http://localhost"
     ) as client:
         response = await client.post(
             "/rpc",
@@ -607,7 +610,7 @@ async def test_rpc_reload_instances_returns_payload(app) -> None:
 @pytest.mark.asyncio
 async def test_rpc_reload_instance_returns_payload(app) -> None:
     async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app), base_url="http://test"
+        transport=httpx.ASGITransport(app=app), base_url="http://localhost"
     ) as client:
         response = await client.post(
             "/rpc",
@@ -628,7 +631,7 @@ async def test_rpc_reload_instance_returns_payload(app) -> None:
 @pytest.mark.asyncio
 async def test_rpc_get_service_returns_config(app) -> None:
     async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app), base_url="http://test"
+        transport=httpx.ASGITransport(app=app), base_url="http://localhost"
     ) as client:
         response = await client.post(
             "/rpc",
@@ -657,7 +660,7 @@ async def test_rpc_get_service_returns_config(app) -> None:
 @pytest.mark.asyncio
 async def test_rpc_create_service_returns_payload(app) -> None:
     async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app), base_url="http://test"
+        transport=httpx.ASGITransport(app=app), base_url="http://localhost"
     ) as client:
         response = await client.post(
             "/rpc",
@@ -684,7 +687,7 @@ async def test_rpc_create_service_returns_payload(app) -> None:
 @pytest.mark.asyncio
 async def test_rpc_update_service_returns_payload(app) -> None:
     async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app), base_url="http://test"
+        transport=httpx.ASGITransport(app=app), base_url="http://localhost"
     ) as client:
         response = await client.post(
             "/rpc",
@@ -712,7 +715,7 @@ async def test_rpc_update_service_returns_payload(app) -> None:
 @pytest.mark.asyncio
 async def test_rpc_delete_service_returns_payload(app) -> None:
     async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app), base_url="http://test"
+        transport=httpx.ASGITransport(app=app), base_url="http://localhost"
     ) as client:
         response = await client.post(
             "/rpc",
@@ -737,7 +740,7 @@ async def test_rpc_delete_service_returns_payload(app) -> None:
 @pytest.mark.asyncio
 async def test_rpc_jobs_list_returns_payload(app) -> None:
     async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app), base_url="http://test"
+        transport=httpx.ASGITransport(app=app), base_url="http://localhost"
     ) as client:
         response = await client.post(
             "/rpc",
@@ -756,7 +759,7 @@ async def test_rpc_jobs_list_returns_payload(app) -> None:
 @pytest.mark.asyncio
 async def test_rpc_jobs_run_returns_payload(app) -> None:
     async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app), base_url="http://test"
+        transport=httpx.ASGITransport(app=app), base_url="http://localhost"
     ) as client:
         response = await client.post(
             "/rpc",
@@ -784,7 +787,7 @@ async def test_rpc_jobs_run_returns_payload(app) -> None:
 @pytest.mark.asyncio
 async def test_rpc_configs_list_returns_payload(app) -> None:
     async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app), base_url="http://test"
+        transport=httpx.ASGITransport(app=app), base_url="http://localhost"
     ) as client:
         response = await client.post(
             "/rpc",
@@ -810,7 +813,7 @@ async def test_rpc_configs_list_returns_payload(app) -> None:
 @pytest.mark.asyncio
 async def test_rpc_config_get_returns_payload(app) -> None:
     async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app), base_url="http://test"
+        transport=httpx.ASGITransport(app=app), base_url="http://localhost"
     ) as client:
         response = await client.post(
             "/rpc",
@@ -837,7 +840,7 @@ async def test_rpc_config_get_returns_payload(app) -> None:
 @pytest.mark.asyncio
 async def test_rpc_config_create_returns_payload(app) -> None:
     async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app), base_url="http://test"
+        transport=httpx.ASGITransport(app=app), base_url="http://localhost"
     ) as client:
         response = await client.post(
             "/rpc",
@@ -864,7 +867,7 @@ async def test_rpc_config_create_returns_payload(app) -> None:
 @pytest.mark.asyncio
 async def test_rpc_config_update_returns_payload(app) -> None:
     async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app), base_url="http://test"
+        transport=httpx.ASGITransport(app=app), base_url="http://localhost"
     ) as client:
         response = await client.post(
             "/rpc",
@@ -891,7 +894,7 @@ async def test_rpc_config_update_returns_payload(app) -> None:
 @pytest.mark.asyncio
 async def test_rpc_configs_delete_bulk_returns_payload(app) -> None:
     async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app), base_url="http://test"
+        transport=httpx.ASGITransport(app=app), base_url="http://localhost"
     ) as client:
         response = await client.post(
             "/rpc",
@@ -921,7 +924,7 @@ async def test_rpc_configs_delete_bulk_returns_payload(app) -> None:
 @pytest.mark.asyncio
 async def test_rpc_global_config_read_returns_payload(app) -> None:
     async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app), base_url="http://test"
+        transport=httpx.ASGITransport(app=app), base_url="http://localhost"
     ) as client:
         response = await client.post(
             "/rpc",
@@ -947,7 +950,7 @@ async def test_rpc_global_config_read_returns_payload(app) -> None:
 @pytest.mark.asyncio
 async def test_rpc_global_config_update_returns_payload(app) -> None:
     async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app), base_url="http://test"
+        transport=httpx.ASGITransport(app=app), base_url="http://localhost"
     ) as client:
         response = await client.post(
             "/rpc",
@@ -972,15 +975,15 @@ async def test_rpc_global_config_update_returns_payload(app) -> None:
 
 @pytest.mark.asyncio
 async def test_websocket_requires_token(app) -> None:
-    async with WebSocketSession(app, "/ws") as ws:
-        with pytest.raises(WebSocketDisconnect) as exc_info:
-            await ws.receive_json()
+    with pytest.raises(WebSocketDisconnect) as exc_info:
+        async with WebSocketSession(app, "/ws", host="localhost"):
+            pass
     assert exc_info.value.code == status.WS_1008_POLICY_VIOLATION
 
 
 @pytest.mark.asyncio
 async def test_websocket_ping_flow(app) -> None:
-    async with WebSocketSession(app, "/ws?token=secret") as ws:
+    async with WebSocketSession(app, "/ws?token=secret", host="localhost") as ws:
         await ws.send_json({"id": "1", "tool": "ping_api", "params": {}})
         message = await ws.receive_json()
     assert isinstance(message, dict)
@@ -991,7 +994,7 @@ async def test_websocket_ping_flow(app) -> None:
 
 @pytest.mark.asyncio
 async def test_websocket_missing_tool_error(app) -> None:
-    async with WebSocketSession(app, "/ws?token=secret") as ws:
+    async with WebSocketSession(app, "/ws?token=secret", host="localhost") as ws:
         await ws.send_json({"id": "abc"})
         message = await ws.receive_json()
     assert isinstance(message, dict)
@@ -1004,7 +1007,7 @@ async def test_websocket_missing_tool_error(app) -> None:
 
 @pytest.mark.asyncio
 async def test_websocket_invalid_json(app) -> None:
-    async with WebSocketSession(app, "/ws?token=secret") as ws:
+    async with WebSocketSession(app, "/ws?token=secret", host="localhost") as ws:
         await ws.send_text("not-json")
         message = await ws.receive_json()
     assert message == {"error": {"code": "invalid_json", "message": "Invalid JSON"}}
@@ -1014,7 +1017,7 @@ async def test_websocket_invalid_json(app) -> None:
 @pytest.mark.parametrize("tool", ["instance_get", "health", "convert_service", "authenticate"])
 async def test_removed_tool_name_is_unknown(app, tool: str) -> None:
     async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app), base_url="http://test"
+        transport=httpx.ASGITransport(app=app), base_url="http://localhost"
     ) as client:
         response = await client.post(
             "/rpc",

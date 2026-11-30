@@ -686,6 +686,7 @@ def _upstream_settings(monkeypatch: pytest.MonkeyPatch, *, redact: bool = True) 
         CACHE_ENABLED=False,
         BUNKERWEB_MAX_RETRIES=1,
         MCP_ALLOWED_HOSTS="testserver",
+        MCP_ALLOW_UNAUTHENTICATED=True,  # these tests read error bodies, not the token gate
     )
     monkeypatch.setattr("bunkerweb_mcp.main.get_settings", lambda: settings)
     for module in ("config_handlers", "service_handlers", "instance_handlers", "ban_handlers"):

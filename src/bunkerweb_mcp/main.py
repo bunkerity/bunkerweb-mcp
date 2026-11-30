@@ -15,11 +15,11 @@ import httpx
 import limits
 from fastapi import Depends, FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect, status
 from fastapi.responses import JSONResponse, Response
-from mcp.server.transport_security import TransportSecuritySettings
+from mcp.server.transport_security import TransportSecurityMiddleware, TransportSecuritySettings
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
-from slowapi import Limiter, _rate_limit_exceeded_handler
-from slowapi.errors import RateLimitExceeded
 from slowapi.util import get_remote_address
+from starlette.datastructures import Headers
+from starlette.requests import HTTPConnection
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from . import __version__
@@ -43,9 +43,6 @@ from .utils.logging import configure_logging
 
 LOGGER = logging.getLogger(__name__)
 
-# Initialize rate limiter
-limiter = Limiter(key_func=get_remote_address)
-
 
 def _token_matches(provided: str | bytes, expected: str) -> bool:
     """Constant-time token comparison that never raises on non-ASCII input.
@@ -58,6 +55,38 @@ def _token_matches(provided: str | bytes, expected: str) -> bool:
     return _compare_digest(provided, expected.encode("utf-8", "surrogatepass"))
 
 
+_BEARER_CHALLENGE = {"WWW-Authenticate": 'Bearer realm="bunkerweb-mcp"'}
+_INVALID_TOKEN = "Invalid MCP token"
+
+
+def _token_authorized(
+    headers: Headers,
+    expected: str,
+    *,
+    query_token: str | None = None,
+    header_alias: bool = True,
+) -> bool:
+    """Check ``Authorization: Bearer``, the deprecated ``x-mcp-token`` and a query token.
+
+    ``/ws`` passes ``header_alias=False``: its sources are Bearer and ``?token=`` only.
+
+    Starlette decodes header values as latin-1; re-encoding recovers the raw bytes, which
+    ``_token_matches`` compares in constant time.
+    """
+    candidates: list[str | bytes] = []
+    authorization = headers.get("authorization", "")
+    if authorization[:7].lower() == "bearer ":
+        candidates.append(authorization[7:].strip().encode("latin-1"))
+    alias = headers.get("x-mcp-token") if header_alias else None
+    if alias is not None:
+        candidates.append(alias.encode("latin-1"))
+    if query_token is not None:
+        candidates.append(query_token)
+    # Compare every candidate: no early exit on the first match.
+    matches = [_token_matches(candidate, expected) for candidate in candidates]
+    return any(matches)
+
+
 def create_app() -> FastAPI:
     settings = get_settings()
     configure_logging(settings.log_level)
@@ -66,6 +95,18 @@ def create_app() -> FastAPI:
     if logs_path is not None and not mcp_token:
         raise RuntimeError(
             "BUNKERWEB_WEBSOCKET_TOKEN is required when BUNKERWEB_LOGS_PATH is configured"
+        )
+    if not mcp_token:
+        if not (settings.read_only or settings.allow_unauthenticated):
+            raise RuntimeError(
+                "Refusing to start the HTTP server: write tools are enabled and "
+                "BUNKERWEB_WEBSOCKET_TOKEN is not set, so anyone who can reach the port could "
+                "change BunkerWeb. Set BUNKERWEB_WEBSOCKET_TOKEN, or set MCP_READ_ONLY=true, "
+                "or set MCP_ALLOW_UNAUTHENTICATED=true to accept the risk."
+            )
+        LOGGER.warning(
+            "HTTP endpoints are unauthenticated (BUNKERWEB_WEBSOCKET_TOKEN is not set, %s)",
+            "read-only mode" if settings.read_only else "MCP_ALLOW_UNAUTHENTICATED=true",
         )
     client = BunkerWebClient(settings=settings)
     prompt_catalog = load_catalog(settings)
@@ -86,32 +127,38 @@ def create_app() -> FastAPI:
         max_messages=ws_rate.amount, window_seconds=ws_rate.get_expiry()
     )
 
+    # One Host/Origin policy for /mcp (inside the SDK), /rpc, /ws and /tools.
+    transport_security = TransportSecuritySettings(
+        enable_dns_rebinding_protection=settings.mcp_enable_dns_rebinding_protection,
+        allowed_hosts=[h.strip() for h in settings.mcp_allowed_hosts.split(",") if h.strip()],
+        allowed_origins=[o.strip() for o in settings.mcp_allowed_origins.split(",") if o.strip()],
+    )
+    host_origin_policy = TransportSecurityMiddleware(transport_security)
+
+    async def check_host_origin(connection: HTTPConnection) -> Response | None:
+        # The SDK check only reads headers; a websocket scope is re-typed to satisfy Request.
+        request = Request({**connection.scope, "type": "http"})
+        return await host_origin_policy.validate_request(request)
+
     # Create the streamable HTTP app first to initialize the session manager
     mcp_app: ASGIApp = fastmcp_server.streamable_http_app(
         streamable_http_path="/",
         json_response=True,
         stateless_http=True,
-        transport_security=TransportSecuritySettings(
-            enable_dns_rebinding_protection=settings.mcp_enable_dns_rebinding_protection,
-            allowed_hosts=[h.strip() for h in settings.mcp_allowed_hosts.split(",") if h.strip()],
-            allowed_origins=[
-                o.strip() for o in settings.mcp_allowed_origins.split(",") if o.strip()
-            ],
-        ),
+        transport_security=transport_security,
     )
-    if logs_path is not None:
+    if mcp_token:
         protected_app = mcp_app
 
         async def authenticated_mcp(scope: Scope, receive: Receive, send: Send) -> None:
-            if scope["type"] == "http":
-                provided = dict(scope.get("headers", [])).get(b"x-mcp-token", b"")
-                if not mcp_token or not _token_matches(provided, mcp_token):
-                    response = JSONResponse(
-                        status_code=status.HTTP_401_UNAUTHORIZED,
-                        content={"detail": "Invalid MCP token"},
-                    )
-                    await response(scope, receive, send)
-                    return
+            if scope["type"] == "http" and not _token_authorized(Headers(scope=scope), mcp_token):
+                response = JSONResponse(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    content={"detail": _INVALID_TOKEN},
+                    headers=_BEARER_CHALLENGE,
+                )
+                await response(scope, receive, send)
+                return
             await protected_app(scope, receive, send)
 
         mcp_app = authenticated_mcp
@@ -128,8 +175,6 @@ def create_app() -> FastAPI:
     app = FastAPI(title="BunkerWeb MCP Server", version=__version__, lifespan=lifespan)
     app.mount("/mcp", mcp_app)
     app.state.fastmcp = fastmcp_server
-    app.state.limiter = limiter
-    app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)  # type: ignore[arg-type]
 
     # Initialize metrics
     initialize_metrics(version=__version__)
@@ -140,23 +185,54 @@ def create_app() -> FastAPI:
     async def get_tools() -> Tools:
         return tools
 
-    async def get_mcp_token() -> str | None:
-        return settings.get_websocket_token()
+    http_limits = limits.strategies.MovingWindowRateLimiter(limits.storage.MemoryStorage())
 
-    def _check_token(provided: str | bytes | None, expected: str | None) -> None:
-        if expected and (provided is None or not _token_matches(provided, expected)):
+    # Parsed once so a bad value stops startup instead of failing each request.
+    http_items: dict[str, tuple[limits.RateLimitItem, str]] = {}
+    if settings.rate_limit_enabled:
+        for endpoint, setting, spec in (
+            ("tools", "RATE_LIMIT_TOOLS", settings.rate_limit_tools),
+            ("rpc", "RATE_LIMIT_RPC", settings.rate_limit_rpc),
+        ):
+            try:
+                http_items[endpoint] = (limits.parse(spec), spec)
+            except ValueError as exc:
+                raise RuntimeError(f"Invalid {setting} {spec!r}: {exc}") from exc
+
+    def enforce_rate_limit(request: Request, endpoint: str) -> None:
+        """Raise 429 once the caller's address exhausts the limit on ``endpoint``."""
+        entry = http_items.get(endpoint)
+        if entry is None:
+            return
+        item, spec = entry
+        if not http_limits.hit(item, endpoint, get_remote_address(request)):
             raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid MCP token"
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail=f"Rate limit exceeded: {spec}",
+                headers={"Retry-After": str(item.get_expiry())},
+            )
+
+    async def guard_http(request: Request, *, require_token: bool) -> None:
+        """Reject on Host/Origin, then token; runs before the body is read."""
+        denied = await check_host_origin(request)
+        if denied is not None:
+            raise HTTPException(
+                status_code=denied.status_code, detail=bytes(denied.body).decode("utf-8")
+            )
+        if require_token and mcp_token and not _token_authorized(request.headers, mcp_token):
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail=_INVALID_TOKEN,
+                headers=_BEARER_CHALLENGE,
             )
 
     @app.get("/tools")
     async def list_tools(
         request: Request, tools: Tools = Depends(get_tools)
     ) -> list[dict[str, Any]]:
-        if settings.rate_limit_enabled:
-            await limiter.check_request_limit(  # type: ignore[attr-defined]
-                request, settings.rate_limit_tools, get_remote_address(request)
-            )
+        enforce_rate_limit(request, "tools")
+        # Public discovery (tool descriptors only): no token, but the same Host/Origin policy.
+        await guard_http(request, require_token=False)
 
         # Get BunkerWeb API tools
         tool_list = tools.list_descriptors()
@@ -188,23 +264,24 @@ def create_app() -> FastAPI:
     async def rpc_endpoint(
         request: Request,
         tools: Tools = Depends(get_tools),
-        expected_token: str | None = Depends(get_mcp_token),
     ) -> JSONResponse:
-        if settings.rate_limit_enabled:
-            await limiter.check_request_limit(  # type: ignore[attr-defined]
-                request, settings.rate_limit_rpc, get_remote_address(request)
+        enforce_rate_limit(request, "rpc")
+
+        await guard_http(request, require_token=True)
+        # A cross-site form post cannot send JSON, so this closes the simple-request route.
+        media_type = request.headers.get("content-type", "").partition(";")[0].strip().lower()
+        if media_type != "application/json":
+            raise HTTPException(
+                status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+                detail="Content-Type must be application/json",
             )
 
         try:
             payload = await request.json()
-        except json.JSONDecodeError as exc:  # pragma: no cover - FastAPI pre-validates
+        except json.JSONDecodeError as exc:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid JSON payload"
             ) from exc
-
-        # Starlette decodes header values as latin-1; re-encode to recover the raw bytes.
-        provided_token = request.headers.get("x-mcp-token")
-        _check_token(provided_token.encode("latin-1") if provided_token else None, expected_token)
 
         tool_name = payload.get("tool")
         params = payload.get("params", {})
@@ -276,17 +353,22 @@ def create_app() -> FastAPI:
     async def websocket_endpoint(
         ws: WebSocket,
         tools: Tools = Depends(get_tools),
-        expected_token: str | None = Depends(get_mcp_token),
     ) -> None:
+        # Refuse before the handshake completes: Host/Origin first, then the token
+        # (Authorization: Bearer, or the deprecated ?token= query parameter).
+        if await check_host_origin(ws) is not None or (
+            mcp_token
+            and not _token_authorized(
+                ws.headers, mcp_token, query_token=ws.query_params.get("token"), header_alias=False
+            )
+        ):
+            await ws.close(code=status.WS_1008_POLICY_VIOLATION)
+            return
         await ws.accept()
         active_websockets.inc()
-        token = ws.query_params.get("token")
         connection_id = f"{ws.client.host}:{ws.client.port}" if ws.client else "unknown"
 
         try:
-            if expected_token and (token is None or not _token_matches(token, expected_token)):
-                await ws.close(code=status.WS_1008_POLICY_VIOLATION)
-                return
             while True:
                 raw = await ws.receive_text()
 

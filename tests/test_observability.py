@@ -7,6 +7,7 @@ import httpx
 import pytest
 from prometheus_client import REGISTRY
 
+from bunkerweb_mcp.config import Settings
 from bunkerweb_mcp.main import create_app
 from bunkerweb_mcp.metrics import (
     active_websockets,
@@ -45,6 +46,13 @@ class UnavailableUpstreamClient:
 
     async def get(self, *args, **kwargs):  # type: ignore[no-untyped-def]
         raise httpx.ConnectError("unavailable")
+
+
+@pytest.fixture(autouse=True)
+def open_http_settings(monkeypatch):
+    """Probes and metrics need no token; start the app without one."""
+    settings = Settings(MCP_ALLOW_UNAUTHENTICATED=True)
+    monkeypatch.setattr("bunkerweb_mcp.main.get_settings", lambda: settings)
 
 
 @pytest.fixture
