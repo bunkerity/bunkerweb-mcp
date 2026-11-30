@@ -1,0 +1,24 @@
+AGENTS.md
+  s_5c0bd3286e114c::t_633c4678f8b095 187,195-200,206,214
+  s_5c0bd3286e114c::t_c23be7a0487c1f 188-189
+.github/workflows/packages.yml
+  s_5c0bd3286e114c::t_129ab03e6f0679 4,25-28,32
+  s_5c0bd3286e114c::t_633c4678f8b095 5-7
+  s_5c0bd3286e114c::t_7671d19e0b1505 29-31,33-35
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "00d346b525401ae40ea309a7277f135f0fcab535",
+  "prompts": {},
+  "sessions": {
+    "s_5c0bd3286e114c": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "81c748d1-be33-4fdf-bfce-faec1bca4245",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "TheophileDiot <tdiot@bunkerity.com>"
+    }
+  }
+}
