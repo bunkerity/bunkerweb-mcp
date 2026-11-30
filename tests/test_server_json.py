@@ -85,6 +85,12 @@ def test_oci_package(server: dict[str, Any]) -> None:
     assert env["SEARCH_MODE"]["default"] == "disabled"
 
 
+def test_oci_package_has_no_registry_fields(server: dict[str, Any]) -> None:
+    """The registry refuses an OCI package with registryBaseUrl, version or fileSha256."""
+    package = _package(server, "oci")
+    assert {"registryBaseUrl", "version", "fileSha256"}.isdisjoint(package)
+
+
 def test_oci_transport_sends_the_shared_token(server: dict[str, Any]) -> None:
     """The container checks the bearer token on /mcp/, so registry clients must send it."""
     headers = {h["name"]: h for h in _package(server, "oci")["transport"]["headers"]}

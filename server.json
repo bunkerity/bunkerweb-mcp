@@ -34,7 +34,6 @@
     },
     {
       "registryType": "oci",
-      "registryBaseUrl": "https://docker.io",
       "identifier": "docker.io/bunkerity/bunkerweb-mcp:0.8.0",
       "transport": {
         "type": "streamable-http",
