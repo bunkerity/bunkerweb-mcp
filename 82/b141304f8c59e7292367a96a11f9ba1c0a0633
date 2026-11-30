@@ -1,0 +1,22 @@
+Dockerfile
+  s_9d0e3973e2208f::t_8131acb304aa9d 64
+  s_9d0e3973e2208f::t_6a6246d8b7d1a3 62-63
+tests/test_prestart_check.py
+  s_9d0e3973e2208f::t_ffa044937a8d56 1-59
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "82b141304f8c59e7292367a96a11f9ba1c0a0633",
+  "prompts": {},
+  "sessions": {
+    "s_9d0e3973e2208f": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5cde38df-f11b-484f-aa33-e3289b03daf7",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "TheophileDiot <tdiot@bunkerity.com>"
+    }
+  }
+}
