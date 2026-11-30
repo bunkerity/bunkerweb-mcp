@@ -1,0 +1,97 @@
+docs/adr/0010-skills-extension-before-the-sdk-release.md
+  s_3a9a1ff290f084::t_50ccca893f2856 11
+  s_4b8befabce8ae4::t_cce547c7714672 52-53
+  s_e28aba69a4b102::t_1c6528a866115e 72-73
+  s_85d3a185c01df1::t_8820d396cd21bd 1-10,12-51,54-71,74-109
+README.md
+  s_7dad16cef2347d::t_230f92178750f4 167-168,174-176
+  s_7dad16cef2347d::t_d8bdf7699f7cde 68-75,77-100
+  s_4b8befabce8ae4::t_9afc2548158d5d 129-131
+  s_7dad16cef2347d::t_84a0a37f05457d 409-412
+  s_e28aba69a4b102::t_66dc17f6cbc7be 396
+  s_e28aba69a4b102::t_3198a773e5332e 76
+  s_7dad16cef2347d::t_d3c63ffd35ebf8 350-351
+  s_7dad16cef2347d::t_875bc2713abe89 363
+  s_7dad16cef2347d::t_dcb11e285d187f 314-330
+  s_7dad16cef2347d::t_c0a17990f3f613 134-135,138-140
+  s_7dad16cef2347d::t_c5fef7fedd9a94 388-390,392-395,397-398,400-404
+  s_7dad16cef2347d::t_d7f37d156b8538 271
+  s_7dad16cef2347d::t_ec18aa6f936611 268-270,272-275
+docs/adr/README.md
+  s_7dad16cef2347d::t_839383253b1cbc 32-33
+docs/security.md
+  s_7dad16cef2347d::t_e296f22756913d 156
+  s_7dad16cef2347d::t_e4a3562d45b206 351-352
+  s_7dad16cef2347d::t_84df2ef56e1490 3-18,20-48,50-89,91-104,107
+  s_7dad16cef2347d::t_8189fa42d07979 504-506
+  s_7dad16cef2347d::t_f1bc87abbfb925 310-312
+  s_e28aba69a4b102::t_efcd7c5beee80d 90
+  s_7dad16cef2347d::t_e1d6925ba1aef1 226,228
+  s_7dad16cef2347d::t_5505f48a173c6a 259-263,266-281,287-288
+  s_7dad16cef2347d::t_54fae414ec400c 105-106
+  s_e28aba69a4b102::t_cecc3da41144c6 232
+  s_7dad16cef2347d::t_49c21045f0df65 265
+  s_7dad16cef2347d::t_3113028a596a3c 19
+  s_e28aba69a4b102::t_49cd412cd7f7fd 224
+  s_7dad16cef2347d::t_65fb28dee0c9de 122-124
+  s_e28aba69a4b102::t_072c4cde7327cd 49
+  s_7dad16cef2347d::t_86949a247f2b01 264
+  s_7dad16cef2347d::t_19130c3c5c7e61 213,215,219
+docs/adr/0009-fail-closed-http-auth.md
+  s_7dad16cef2347d::t_14cc9788299839 1-66,69-108
+  s_e28aba69a4b102::t_0bc6fa901610fb 67-68
+AGENTS.md
+  s_7dad16cef2347d::t_93b376981ac8a9 88-98,100-107,112-113
+  s_7dad16cef2347d::t_2391205d78f77b 30-32,34
+  s_7dad16cef2347d::t_ab5a9de64af93b 243-246
+  s_7dad16cef2347d::t_223094497aa85f 49-63,67-71
+  s_e28aba69a4b102::t_d6f93d7aaef0ce 99
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "d73eb0cf779fbdf0d564271b11d4d080b25192b8",
+  "prompts": {},
+  "sessions": {
+    "s_3a9a1ff290f084": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "940615ff-77fd-45ff-8570-c0120e163ed3",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "TheophileDiot <tdiot@bunkerity.com>"
+    },
+    "s_4b8befabce8ae4": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "038fd15c-59b4-42f0-bd8f-e5618172bc1d",
+        "model": "unknown"
+      },
+      "human_author": "TheophileDiot <tdiot@bunkerity.com>"
+    },
+    "s_7dad16cef2347d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "92951146-3650-4d58-9aed-50288bed4b03",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "TheophileDiot <tdiot@bunkerity.com>"
+    },
+    "s_85d3a185c01df1": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "67f9fbde-12d7-45c1-8b23-750cf01e09f2",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "TheophileDiot <tdiot@bunkerity.com>"
+    },
+    "s_e28aba69a4b102": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d3a3763e-8edd-4826-8c37-cf1920d4a219",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "TheophileDiot <tdiot@bunkerity.com>"
+    }
+  }
+}
