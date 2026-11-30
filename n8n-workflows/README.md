@@ -104,25 +104,10 @@ nodes send. n8n sends no `Origin` header, so `MCP_ALLOWED_ORIGINS` stays empty.
 
 ### Step: Verify MCP Configuration
 
-By default, the sub-workflows call `http://bw-mcp:8080/rpc`.
-
-**If your configuration is different:**
-
-```bash
-# Check the MCP container name
-docker ps | grep mcp
-
-# Find the container IP
-docker inspect <mcp-container-name> | grep IPAddress
-```
-
-**Modify the URL in workflows:**
-- Open each workflow
-- In **HTTP Request** nodes, modify the URL
-- Possible options:
-  - `http://<container-name>:8080`
-  - `http://<container-ip>:8080`
-  - `http://host.docker.internal:8080` (if n8n on host)
+By default, the sub-workflows call `http://bw-mcp:8080/rpc`. Use this HTTP URL only when n8n
+and the MCP server share a private Compose network. If they do not share a private network,
+put a TLS reverse proxy in front of the MCP server and set each **HTTP Request** node to its
+HTTPS `/rpc` URL. HTTPS protects the bearer token in transit.
 
 ---
 
@@ -214,10 +199,10 @@ The IP is now blocked on all your services.
 
 ### Modifying MCP URLs
 
-If your MCP server is elsewhere than `http://bw-mcp:8080`, modify in **each HTTP Request node**:
+If you use a TLS reverse proxy, set the URL in **each HTTP Request node** to the HTTPS endpoint.
 
 ```json
-"url": "http://YOUR-MCP-URL:8080/rpc"
+"url": "https://mcp.example.com/rpc"
 ```
 
 ---
@@ -239,6 +224,10 @@ If your MCP server is elsewhere than `http://bw-mcp:8080`, modify in **each HTTP
 ### Tools are not returning results
 
 **1. Test the MCP endpoint directly:**
+
+Run this example from the shared private Compose network. From elsewhere, use the HTTPS `/rpc`
+URL of your reverse proxy.
+
 ```bash
 curl -X POST http://bw-mcp:8080/rpc \
   -H "Authorization: Bearer <BUNKERWEB_WEBSOCKET_TOKEN>" \

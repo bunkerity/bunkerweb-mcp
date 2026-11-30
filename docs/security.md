@@ -206,10 +206,13 @@ MCP_ALLOWED_ORIGINS=
 
 ## Testing Your Configuration
 
+Use your deployment's HTTPS endpoint with a trusted certificate. To test MCP's Host validation
+through a reverse proxy, the proxy must forward the supplied `Host` header to MCP.
+
 ### 1. Valid Request (Should Succeed)
 
 ```bash
-curl -X POST http://yourdomain.com:8085/mcp/ \
+curl -X POST https://yourdomain.com/mcp/ \
   -H "Authorization: Bearer <BUNKERWEB_WEBSOCKET_TOKEN>" \
   -H "Content-Type: application/json" \
   -H "Accept: application/json, text/event-stream" \
@@ -221,7 +224,7 @@ Expected: `200 OK` with list of tools. Without the `Authorization` header the an
 ### 2. Invalid Host (Should Fail)
 
 ```bash
-curl -X POST http://yourdomain.com:8085/mcp/ \
+curl -X POST https://yourdomain.com/mcp/ \
   -H "Host: untrusted.com:8085" \
   -H "Authorization: Bearer <BUNKERWEB_WEBSOCKET_TOKEN>" \
   -H "Content-Type: application/json" \
@@ -229,7 +232,10 @@ curl -X POST http://yourdomain.com:8085/mcp/ \
   -d '{"jsonrpc":"2.0","method":"tools/list","id":1}'
 ```
 
-The request goes to your own deployment; only the `Host` header is forged, so the token never leaves it. Expected: `421 Misdirected Request` with message "Invalid Host header". On `/mcp/` the token is checked before the Host, so send a valid token to reach this answer.
+Curl connects to `yourdomain.com` and verifies its certificate before sending the bearer token
+over TLS. The forged `Host` header tests the server's allowlist. Expect `421 Misdirected Request`
+with message "Invalid Host header". On `/mcp/` the token is checked before the Host, so send a
+valid token to reach this answer.
 
 ### 3. Check Server Logs
 
