@@ -8,9 +8,10 @@ from pydantic import BaseModel
 
 from ..cache import CACHE_TTL, get_cached, invalidate_cache
 from ..config import get_settings
+from .paging import DEFAULT_BANS_LIMIT, page_bans
 
 if TYPE_CHECKING:
-    from .params import BanParams, BunkerWebClientProtocol, EmptyParams, UnbanParams
+    from .params import BanParams, BunkerWebClientProtocol, ListBansParams, UnbanParams
 
 
 def _serialize_response(response: BaseModel) -> dict[str, Any]:
@@ -18,28 +19,33 @@ def _serialize_response(response: BaseModel) -> dict[str, Any]:
     return response.model_dump(mode="json", exclude_none=True)
 
 
-async def handle_list_bans(client: BunkerWebClientProtocol, params: EmptyParams) -> dict[str, Any]:
-    """List active bans across instances.
+async def handle_list_bans(
+    client: BunkerWebClientProtocol, params: ListBansParams
+) -> dict[str, Any]:
+    """List active bans across instances, one page at a time.
 
-    This tool retrieves all currently active IP bans from BunkerWeb instances.
+    This tool retrieves currently active IP bans from BunkerWeb instances.
     Results include ban metadata like expiration, reason, and service scope.
-    Results are cached if caching is enabled.
+    The upstream answer is cached if caching is enabled; the page is cut after the cache.
 
     Args:
         client: BunkerWeb API client instance
-        params: Empty parameters (no input required)
+        params: Page window containing:
+            - limit: Maximum bans to return (default: 100)
+            - offset: Bans to skip, counted across instances in instance-key order
 
     Returns:
         API response dict with:
-            - data: List of ban objects with ip, exp, reason, service
-            - count: Total number of active bans
+            - data: Bans as a list, or per instance with its own inner ``data`` list
+            - total, returned, next_offset: Paging keys; next_offset is None on the last page
+            - note: One line that says how to read the next page, only while more remain
 
     Raises:
         ToolExecutionError: If API request fails
 
     Examples:
-        >>> await handle_list_bans(client, EmptyParams())
-        {"data": [{"ip": "1.2.3.4", "exp": 3600, "reason": "brute force"}]}
+        >>> await handle_list_bans(client, ListBansParams(limit=50))
+        {"data": [{"ip": "1.2.3.4", "exp": 3600, "reason": "brute force"}], "total": 1}
     """
     settings = get_settings()
     if settings.cache_enabled:
@@ -48,11 +54,14 @@ async def handle_list_bans(client: BunkerWebClientProtocol, params: EmptyParams)
             response = await client.list_bans()
             return _serialize_response(response)
 
-        return await get_cached(  # type: ignore[no-any-return]
+        result: dict[str, Any] = await get_cached(
             "list_bans", CACHE_TTL["list_bans"], fetch_and_serialize
         )
-    response = await client.list_bans()
-    return _serialize_response(response)
+    else:
+        result = _serialize_response(await client.list_bans())
+    return page_bans(
+        result, limit=params.limit, offset=params.offset, default_limit=DEFAULT_BANS_LIMIT
+    )
 
 
 async def handle_ban_ip(client: BunkerWebClientProtocol, params: BanParams) -> dict[str, Any]:

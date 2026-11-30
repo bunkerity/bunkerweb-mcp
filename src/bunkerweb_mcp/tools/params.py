@@ -7,6 +7,16 @@ from typing import TYPE_CHECKING, Any, Protocol, Self, runtime_checkable
 
 from pydantic import BaseModel, Field, IPvAnyAddress, model_validator
 
+from .paging import (
+    DEFAULT_BANS_LIMIT,
+    DEFAULT_CACHE_FILES_LIMIT,
+    DEFAULT_CACHE_FILES_WITH_DATA_LIMIT,
+    DEFAULT_JOBS_LIMIT,
+    DEFAULT_SERVICES_LIMIT,
+    limit_field,
+    offset_field,
+)
+
 if TYPE_CHECKING:
     from ..schemas.bans import BanRequestModel, BansResponse, UnbanRequestModel
     from ..schemas.cache import CacheFilesDeleteRequest
@@ -255,6 +265,18 @@ class UnbanParams(_BaseToolParams):
 
 class ListServicesParams(_BaseToolParams):
     with_drafts: bool = Field(True, description="Include draft services")
+    limit: int | None = limit_field(DEFAULT_SERVICES_LIMIT)
+    offset: int = offset_field()
+
+
+class ListBansParams(_BaseToolParams):
+    limit: int | None = limit_field(DEFAULT_BANS_LIMIT)
+    offset: int = offset_field()
+
+
+class ListJobsParams(_BaseToolParams):
+    limit: int | None = limit_field(DEFAULT_JOBS_LIMIT)
+    offset: int = offset_field()
 
 
 class GetServiceParams(_BaseToolParams):
@@ -478,6 +500,10 @@ class CacheListParams(_BaseToolParams):
     with_data: bool = Field(
         default=False, description="Include text file contents inline; false returns metadata only"
     )
+    limit: int | None = limit_field(
+        DEFAULT_CACHE_FILES_LIMIT, f"; {DEFAULT_CACHE_FILES_WITH_DATA_LIMIT} with with_data"
+    )
+    offset: int = offset_field()
 
 
 class CacheFileKeyParams(_BaseToolParams):

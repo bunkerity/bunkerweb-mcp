@@ -48,6 +48,8 @@ from .params import (
     InstanceTargetParams,
     InstanceUpdateParams,
     JobsRunParams,
+    ListBansParams,
+    ListJobsParams,
     ListServicesParams,
     LogsReadParams,
     OptionalHostnameParams,
@@ -234,7 +236,7 @@ class Tools:
                 self._wrap(instance_handlers.handle_reload_instances),
             ),
             # Ban handlers
-            "list_bans": (EmptyParams, self._wrap(ban_handlers.handle_list_bans)),
+            "list_bans": (ListBansParams, self._wrap(ban_handlers.handle_list_bans)),
             "ban_ips": (BanParams, self._wrap(ban_handlers.handle_ban_ip)),
             "unban_ips": (UnbanParams, self._wrap(ban_handlers.handle_unban_ip)),
             # Service handlers
@@ -307,7 +309,7 @@ class Tools:
                 self._wrap(cache_handlers.handle_fetch_cache_file),
             ),
             # Job handlers
-            "list_jobs": (EmptyParams, self._wrap(job_handlers.handle_list_jobs)),
+            "list_jobs": (ListJobsParams, self._wrap(job_handlers.handle_list_jobs)),
             "run_jobs": (JobsRunParams, self._wrap(job_handlers.handle_run_jobs)),
         }
         if logs_path is not None:

@@ -1179,3 +1179,261 @@ def test_read_only_tool_set() -> None:
     names = {d["name"] for d in Tools(SimpleNamespace(), read_only=True).list_descriptors()}  # type: ignore[arg-type]
     expected = {n for n in EXPECTED_TOOLS if n.startswith(("list_", "get_", "ping_"))}
     assert names == expected | {"diagnose_bunkerweb"}
+
+
+@pytest.fixture
+def no_cache(monkeypatch: pytest.MonkeyPatch) -> Settings:
+    settings = Settings(CACHE_ENABLED=False, SEARCH_MODE="disabled", MCP_ENABLE_SKILLS=False)
+    for module in ("ban_handlers", "service_handlers"):
+        monkeypatch.setattr(f"bunkerweb_mcp.tools.{module}.get_settings", lambda: settings)
+    return settings
+
+
+def _services(count: int) -> list[dict[str, Any]]:
+    return [{"id": f"svc{i:03d}.test", "method": "api", "is_draft": False} for i in range(count)]
+
+
+def _ids(items: list[dict[str, Any]]) -> list[str]:
+    return [item["id"] for item in items]
+
+
+def _services_tool(count: int) -> Any:
+    response = ServicesResponse(status="success", data=_services(count))
+    client = SimpleNamespace(list_services=AsyncMock(return_value=response))
+    tool = Tools(client).get_tool("list_services")  # type: ignore[arg-type]
+    assert tool is not None
+    return tool
+
+
+@pytest.mark.asyncio
+async def test_list_services_pages_through_every_item(no_cache: Settings) -> None:
+    tool = _services_tool(5)
+
+    first = await tool({"limit": 2})
+    assert first["status"] == "success"
+    assert _ids(first["data"]) == ["svc000.test", "svc001.test"]
+    assert (first["total"], first["returned"], first["next_offset"]) == (5, 2, 2)
+    assert "offset=2" in first["note"]
+
+    middle = await tool({"limit": 2, "offset": 2})
+    assert _ids(middle["data"]) == ["svc002.test", "svc003.test"]
+    assert middle["next_offset"] == 4
+
+    last = await tool({"limit": 2, "offset": 4})
+    assert _ids(last["data"]) == ["svc004.test"]
+    assert (last["total"], last["returned"], last["next_offset"]) == (5, 1, None)
+    assert "note" not in last
+
+    past_the_end = await tool({"offset": 99})
+    assert past_the_end["data"] == []
+    assert (past_the_end["total"], past_the_end["returned"]) == (5, 0)
+    assert past_the_end["next_offset"] is None
+
+
+@pytest.mark.asyncio
+async def test_list_services_default_page_is_bounded(no_cache: Settings) -> None:
+    result = await _services_tool(250)({})
+
+    assert len(result["data"]) == 100
+    assert (result["total"], result["returned"], result["next_offset"]) == (250, 100, 100)
+    assert "note" in result
+
+
+@pytest.mark.asyncio
+async def test_small_list_gains_keys_without_a_note(no_cache: Settings) -> None:
+    result = await _services_tool(3)({})
+
+    assert _ids(result["data"]) == ["svc000.test", "svc001.test", "svc002.test"]
+    assert (result["total"], result["returned"], result["next_offset"]) == (3, 3, None)
+    assert "note" not in result
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("payload", [{"limit": 0}, {"limit": 1001}, {"offset": -1}])
+async def test_list_pagination_rejects_out_of_range_values(
+    no_cache: Settings, payload: dict[str, int]
+) -> None:
+    with pytest.raises(ToolValidationError):
+        await _services_tool(3)(payload)
+
+
+@pytest.mark.asyncio
+async def test_list_services_cache_keeps_the_full_list(monkeypatch: pytest.MonkeyPatch) -> None:
+    from bunkerweb_mcp.cache import cache
+
+    settings = Settings(CACHE_ENABLED=True, SEARCH_MODE="disabled", MCP_ENABLE_SKILLS=False)
+    monkeypatch.setattr("bunkerweb_mcp.tools.service_handlers.get_settings", lambda: settings)
+    await cache.clear()
+    list_services = AsyncMock(return_value=ServicesResponse(status="success", data=_services(5)))
+    tool = Tools(SimpleNamespace(list_services=list_services)).get_tool("list_services")  # type: ignore[arg-type]
+    assert tool is not None
+
+    first = await tool({"limit": 2})
+    second = await tool({"limit": 2, "offset": 2})
+    full = await tool({"limit": 10})
+    cached = await cache.get("list_services:True")
+    await cache.clear()
+
+    assert _ids(first["data"]) == ["svc000.test", "svc001.test"]
+    assert _ids(second["data"]) == ["svc002.test", "svc003.test"]
+    assert len(full["data"]) == 5
+    # One upstream call serves every page, and slicing never shrinks the cached list.
+    list_services.assert_awaited_once()
+    assert cached is not None
+    assert len(cached["data"]) == 5
+
+
+def _ban(ip: str) -> dict[str, Any]:
+    return {"ip": ip, "exp": 60, "reason": "test", "service": "_", "ban_scope": "global"}
+
+
+def _ban_mapping() -> dict[str, Any]:
+    return {
+        "bw-b": {"status": "success", "msg": "ok", "data": [_ban(f"10.0.2.{i}") for i in range(3)]},
+        "bw-a": {"status": "success", "data": [_ban(f"10.0.1.{i}") for i in range(2)]},
+        "bw-c": {"status": "error", "msg": "unreachable"},
+    }
+
+
+def _bans_tool(data: Any) -> Any:
+    response = BansResponse(status="success", message="success", data=data)
+    tool = Tools(SimpleNamespace(list_bans=AsyncMock(return_value=response))).get_tool("list_bans")  # type: ignore[arg-type]
+    assert tool is not None
+    return tool
+
+
+def _ips(result: dict[str, Any]) -> dict[str, list[str]]:
+    return {
+        key: [ban["ip"] for ban in value.get("data", [])]
+        for key, value in result["data"].items()
+        if isinstance(value, dict)
+    }
+
+
+@pytest.mark.asyncio
+async def test_list_bans_counts_across_instances_in_key_order(no_cache: Settings) -> None:
+    tool = _bans_tool(_ban_mapping())
+
+    first = await tool({"limit": 3})
+    # Counting order is sorted instance key (bw-a, bw-b, bw-c) then upstream order.
+    assert _ips(first) == {"bw-b": ["10.0.2.0"], "bw-a": ["10.0.1.0", "10.0.1.1"], "bw-c": []}
+    assert list(first["data"]) == ["bw-b", "bw-a", "bw-c"]
+    assert first["data"]["bw-c"] == {"status": "error", "msg": "unreachable"}
+    assert first["data"]["bw-b"]["status"] == "success"
+    assert (first["total"], first["returned"], first["next_offset"]) == (5, 3, 3)
+    assert "offset=3" in first["note"]
+
+    second = await tool({"limit": 3, "offset": 3})
+    assert _ips(second) == {"bw-b": ["10.0.2.1", "10.0.2.2"], "bw-a": [], "bw-c": []}
+    assert (second["total"], second["returned"], second["next_offset"]) == (5, 2, None)
+    assert "note" not in second
+    assert first["status"] == "success"
+    assert first["message"] == "success"
+
+
+@pytest.mark.asyncio
+async def test_list_bans_list_shape_pages_like_a_list(no_cache: Settings) -> None:
+    tool = _bans_tool([_ban(f"192.0.2.{i}") for i in range(5)])
+
+    page = await tool({"limit": 2, "offset": 1})
+
+    assert [ban["ip"] for ban in page["data"]] == ["192.0.2.1", "192.0.2.2"]
+    assert (page["total"], page["returned"], page["next_offset"]) == (5, 2, 3)
+
+
+@pytest.mark.asyncio
+async def test_list_bans_default_page_is_bounded(no_cache: Settings) -> None:
+    result = await _bans_tool([_ban(f"192.0.2.{i % 250}") for i in range(300)])({})
+
+    assert len(result["data"]) == 100
+    assert (result["total"], result["next_offset"]) == (300, 100)
+
+
+@pytest.mark.asyncio
+async def test_list_bans_leaves_unknown_shapes_alone(no_cache: Settings) -> None:
+    result = await _bans_tool(None)({})
+
+    assert "total" not in result
+    assert "next_offset" not in result
+
+
+def _jobs_tool(count: int) -> Any:
+    jobs = {f"job-{i:03d}": {"plugin_id": "p", "every": "day", "history": []} for i in range(count)}
+    response = JobsResponse(status="success", data=jobs)
+    tool = Tools(SimpleNamespace(list_jobs=AsyncMock(return_value=response))).get_tool("list_jobs")  # type: ignore[arg-type]
+    assert tool is not None
+    return tool
+
+
+@pytest.mark.asyncio
+async def test_list_jobs_pages_a_mapping_in_upstream_order() -> None:
+    tool = _jobs_tool(7)
+
+    first = await tool({"limit": 3})
+    assert list(first["data"]) == ["job-000", "job-001", "job-002"]
+    assert first["data"]["job-000"]["plugin_id"] == "p"
+    assert (first["total"], first["returned"], first["next_offset"]) == (7, 3, 3)
+
+    last = await tool({"limit": 3, "offset": 6})
+    assert list(last["data"]) == ["job-006"]
+    assert last["next_offset"] is None
+
+
+@pytest.mark.asyncio
+async def test_list_jobs_default_page_is_bounded() -> None:
+    result = await _jobs_tool(60)({})
+
+    assert len(result["data"]) == 20
+    assert (result["total"], result["next_offset"]) == (60, 20)
+
+
+def _cache_tool(count: int) -> tuple[Any, AsyncMock]:
+    files = [
+        {"plugin": "p", "job_name": "j", "service": "global", "file_name": f"f{i:03d}"}
+        for i in range(count)
+    ]
+    mock = AsyncMock(return_value=ApiResponse(status="success", data=files))
+    tool = Tools(SimpleNamespace(list_cache=mock)).get_tool("list_cache_files")  # type: ignore[arg-type]
+    assert tool is not None
+    return tool, mock
+
+
+@pytest.mark.asyncio
+async def test_list_cache_files_pages_and_forwards_filters() -> None:
+    tool, mock = _cache_tool(5)
+
+    page = await tool({"plugin": "p", "limit": 2, "offset": 2})
+
+    assert [item["file_name"] for item in page["data"]] == ["f002", "f003"]
+    assert (page["total"], page["returned"], page["next_offset"]) == (5, 2, 4)
+    assert mock.await_args.kwargs == {
+        "service": None,
+        "plugin": "p",
+        "job_name": None,
+        "with_data": False,
+    }
+
+
+@pytest.mark.asyncio
+async def test_list_cache_files_default_page_shrinks_with_inline_data() -> None:
+    tool, _ = _cache_tool(250)
+
+    metadata = await tool({})
+    inline = await tool({"with_data": True})
+
+    assert (metadata["returned"], metadata["next_offset"]) == (100, 100)
+    assert (inline["returned"], inline["next_offset"]) == (10, 10)
+
+
+@pytest.mark.asyncio
+async def test_unbounded_context_returns_complete_lists(no_cache: Settings) -> None:
+    from bunkerweb_mcp.tools.paging import unbounded
+
+    with unbounded():
+        services = await _services_tool(250)({})
+        bans = await _bans_tool(_ban_mapping())({})
+
+    assert len(services["data"]) == 250
+    assert len(_ips(bans)["bw-b"]) == 3
+    assert "next_offset" not in services
+    assert "note" not in bans

@@ -19,6 +19,7 @@ from .config import Settings
 from .exceptions import BunkerWebError, ToolExecutionError, ToolValidationError
 from .skill_catalog import SKILL_URI_PREFIX, SkillEntry, load_skills
 from .tools import Tools
+from .tools.paging import unbounded
 from .tools.registry import SEARCH_TOOL_DESCRIPTION, effect_for
 
 ToolHandler = Callable[[BaseModel], Awaitable[dict[str, Any]]]
@@ -191,7 +192,8 @@ def _register_resources(server: MCPServer, tools: Tools) -> None:
         if tool is None:
             raise ResourceError("list_jobs tool not available")
         try:
-            result = await tool({})
+            with unbounded():
+                result = await tool({})
             return json.dumps(result, indent=2)
         except (ToolValidationError, ToolExecutionError) as exc:
             raise ResourceError(str(exc)) from exc
@@ -213,7 +215,8 @@ def _register_resources(server: MCPServer, tools: Tools) -> None:
         if tool is None:
             raise ResourceError("list_bans tool not available")
         try:
-            result = await tool({})
+            with unbounded():
+                result = await tool({})
             return json.dumps(result, indent=2)
         except (ToolValidationError, ToolExecutionError) as exc:
             raise ResourceError(str(exc)) from exc

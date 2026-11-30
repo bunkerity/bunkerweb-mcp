@@ -13,6 +13,8 @@ from bunkerweb_mcp.mcp_adapter import (
     create_fastmcp_server,
 )
 from bunkerweb_mcp.prompt_catalog import PromptCatalog
+from bunkerweb_mcp.schemas.bans import BansResponse
+from bunkerweb_mcp.schemas.jobs import JobsResponse
 from bunkerweb_mcp.search_client import SearchClient
 from bunkerweb_mcp.skill_catalog import SKILL_URI_PREFIX, load_skills
 from bunkerweb_mcp.tools import Tools
@@ -387,3 +389,32 @@ async def test_resources_resolve_after_rename(monkeypatch: pytest.MonkeyPatch) -
         contents = list(await server.read_resource(uri))
         assert contents, uri
         json.loads(contents[0].content), uri
+
+
+@pytest.mark.asyncio
+async def test_data_resources_stay_complete(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The bounded tool defaults must not truncate bans://active or logs://jobs."""
+    settings = Settings(CACHE_ENABLED=False, SEARCH_MODE="disabled", MCP_ENABLE_SKILLS=False)
+    monkeypatch.setattr("bunkerweb_mcp.tools.ban_handlers.get_settings", lambda: settings)
+    bans = [
+        {"ip": f"198.51.100.{i % 250}", "exp": 60, "reason": "t", "service": "_"}
+        for i in range(250)
+    ]
+    jobs = {f"job-{i:03d}": {"plugin_id": "p", "history": []} for i in range(60)}
+    client = SimpleNamespace(
+        list_bans=AsyncMock(return_value=BansResponse(status="success", data=bans)),
+        list_jobs=AsyncMock(return_value=JobsResponse(status="success", data=jobs)),
+    )
+    tools = Tools(client)  # type: ignore[arg-type]
+    server = create_fastmcp_server(settings, tools)
+
+    bans_doc = json.loads(list(await server.read_resource("bans://active"))[0].content)
+    jobs_doc = json.loads(list(await server.read_resource("logs://jobs"))[0].content)
+
+    assert len(bans_doc["data"]) == 250
+    assert len(jobs_doc["data"]) == 60
+    assert "next_offset" not in bans_doc
+    assert "next_offset" not in jobs_doc
+
+    bounded = await tools.get_tool("list_bans")({})  # type: ignore[misc]
+    assert len(bounded["data"]) == 100

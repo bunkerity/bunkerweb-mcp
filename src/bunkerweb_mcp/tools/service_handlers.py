@@ -9,6 +9,7 @@ from pydantic import BaseModel
 from ..cache import CACHE_TTL, get_cached, invalidate_cache
 from ..config import get_settings
 from ..schemas.services import ServiceCreateRequest, ServiceUpdateRequest
+from .paging import DEFAULT_SERVICES_LIMIT, page_list
 from .service_writes import build_receipt, preflight_update
 
 if TYPE_CHECKING:
@@ -30,28 +31,31 @@ def _serialize_response(response: BaseModel) -> dict[str, Any]:
 async def handle_list_services(
     client: BunkerWebClientProtocol, params: ListServicesParams
 ) -> dict[str, Any]:
-    """List configured services.
+    """List configured services, one page at a time.
 
-    This tool retrieves all BunkerWeb services (virtual hosts/server blocks).
+    This tool retrieves BunkerWeb services (virtual hosts/server blocks).
     Optionally includes draft services that haven't been published yet.
-    Results are cached if caching is enabled.
+    The upstream answer is cached if caching is enabled; the page is cut after the cache.
 
     Args:
         client: BunkerWeb API client instance
         params: Parameters containing:
             - with_drafts: Include draft services (default: True)
+            - limit: Maximum services to return (default: 100)
+            - offset: Services to skip
 
     Returns:
         API response dict with:
-            - data: List of service objects with server_name, variables, state
-            - count: Total number of services
+            - data: List of service objects
+            - total, returned, next_offset: Paging keys; next_offset is None on the last page
+            - note: One line that says how to read the next page, only while more remain
 
     Raises:
         ToolExecutionError: If API request fails
 
     Examples:
         >>> await handle_list_services(client, ListServicesParams(with_drafts=True))
-        {"data": [{"server_name": "example.com", "is_draft": False}]}
+        {"data": [{"id": "example.com", "is_draft": False}], "total": 1}
     """
     settings = get_settings()
     if settings.cache_enabled:
@@ -61,11 +65,14 @@ async def handle_list_services(
             response = await client.list_services(with_drafts=params.with_drafts)
             return _serialize_response(response)
 
-        return await get_cached(  # type: ignore[no-any-return]
+        result: dict[str, Any] = await get_cached(
             cache_key, CACHE_TTL["list_services"], fetch_and_serialize
         )
-    response = await client.list_services(with_drafts=params.with_drafts)
-    return _serialize_response(response)
+    else:
+        result = _serialize_response(await client.list_services(with_drafts=params.with_drafts))
+    return page_list(
+        result, limit=params.limit, offset=params.offset, default_limit=DEFAULT_SERVICES_LIMIT
+    )
 
 
 async def handle_get_service(
