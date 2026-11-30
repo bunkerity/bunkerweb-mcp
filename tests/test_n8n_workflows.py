@@ -7,6 +7,7 @@ their logic.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 import shutil
@@ -14,7 +15,12 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
+
+from bunkerweb_mcp.client import BunkerWebClient
+from bunkerweb_mcp.config import Settings
+from bunkerweb_mcp.tools import Tools
 
 WORKFLOWS = Path(__file__).resolve().parent.parent / "n8n-workflows"
 AGENT = "BunkerWeb AI Agent - MCP Integration.json"
@@ -219,6 +225,150 @@ def test_list_bans_empty(tmp_path: Path) -> None:
 
     assert out["bans"] == []
     assert out["message"] == "Aucune IP bannie actuellement."
+
+
+@needs_node
+@pytest.mark.parametrize("with_bans", [False, True])
+def test_list_bans_reports_failed_instances(tmp_path: Path, with_bans: bool) -> None:
+    data = {"bw-b": {"status": "error", "msg": "unreachable"}}
+    if with_bans:
+        data["bw-a"] = _instance([_ban("10.0.0.1")])
+    count = int(with_bans)
+    page = _page(data, total=count, offset=0, returned=count)
+    page["result"]["status"] = "partial" if with_bans else "error"
+
+    out = _run(LIST_BANS, [page], tmp_path)
+
+    assert out["success"] is False
+    assert out["complete"] is False
+    assert "bw-b" in out["message"]
+    assert "Aucune IP bannie actuellement" not in out["message"]
+    assert [ban["ip"] for ban in out["bans"]] == (["10.0.0.1"] if with_bans else [])
+
+
+def _real_list_bans_page(
+    monkeypatch: pytest.MonkeyPatch, status_code: int, body: Any
+) -> dict[str, Any]:
+    """One ``/rpc`` reply built by the real client, ``list_bans`` handler and paging code.
+
+    Only BunkerWeb's HTTP answer is faked. The tool result goes into ``result`` exactly as the
+    server returns it for a successful call.
+    """
+    settings = Settings(CACHE_ENABLED=False, SEARCH_MODE="disabled", MCP_ENABLE_SKILLS=False)
+    monkeypatch.setattr("bunkerweb_mcp.tools.ban_handlers.get_settings", lambda: settings)
+
+    async def call() -> dict[str, Any]:
+        async with httpx.AsyncClient(
+            transport=httpx.MockTransport(lambda _: httpx.Response(status_code, json=body)),
+            base_url="http://testserver",
+        ) as http:
+            client = BunkerWebClient(
+                Settings.model_validate({"BUNKERWEB_BASE_URL": "http://t"}), client=http
+            )
+            tool = Tools(client).get_tool("list_bans")
+            assert tool is not None
+            result: dict[str, Any] = await tool({})
+            return result
+
+    return {"id": "req-1", "result": asyncio.run(call())}
+
+
+@needs_node
+def test_list_bans_502_with_every_instance_down_is_not_reported_as_no_bans(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # What BunkerWeb answers with 502 when no instance responds (routers/bans.py).
+    page = _real_list_bans_page(monkeypatch, 502, {"status": "error", "msg": "internal error"})
+    assert page["result"]["status"] == "error"
+
+    out = _run(LIST_BANS, [page], tmp_path)
+
+    assert out["success"] is False
+    assert out["complete"] is False
+    assert out["bans"] == []
+    assert "Aucune IP bannie actuellement" not in out["message"]
+    assert "error" in out["message"]
+
+
+@needs_node
+def test_list_bans_502_with_one_instance_down_keeps_the_bans_but_is_partial(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The 502 map holds only the instance that answered; the unreachable one is absent.
+    body = {"bw-a": _instance([_ban("10.0.0.1"), _ban("10.0.0.2")])}
+    page = _real_list_bans_page(monkeypatch, 502, body)
+    assert page["result"]["status"] == "partial"
+
+    out = _run(LIST_BANS, [page], tmp_path)
+
+    assert out["success"] is False
+    assert out["complete"] is False
+    assert [(b["ip"], b["instance"]) for b in out["bans"]] == [
+        ("10.0.0.1", "bw-a"),
+        ("10.0.0.2", "bw-a"),
+    ]
+    assert "Aucune IP bannie actuellement" not in out["message"]
+    assert "partial" in out["message"]
+
+
+@needs_node
+def test_list_bans_502_when_every_instance_responded_and_one_failed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # BunkerWeb also answers 502 when every instance responds and one of them answers HTTP 500.
+    body = {
+        "bw-a": _instance([_ban("10.0.0.1")]),
+        "bw-b": {"status": "error", "msg": "internal error"},
+    }
+    page = _real_list_bans_page(monkeypatch, 502, body)
+
+    out = _run(LIST_BANS, [page], tmp_path)
+
+    assert (out["success"], out["complete"]) == (False, False)
+    assert [ban["ip"] for ban in out["bans"]] == ["10.0.0.1"]
+    assert "la liste des bans est incomplète" in out["message"]
+    assert "n'a pas répondu" not in out["message"]
+    assert "internal error" in out["message"]
+
+
+@needs_node
+def test_list_bans_502_with_nothing_usable_says_no_instance_returned_its_bans(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    page = _real_list_bans_page(monkeypatch, 502, {"status": "error", "msg": "internal error"})
+
+    out = _run(LIST_BANS, [page], tmp_path)
+
+    assert "aucune instance n'a renvoyé ses bans" in out["message"]
+    assert "internal error" in out["message"]
+    assert "n'a pas répondu" not in out["message"]
+
+
+@needs_node
+def test_list_bans_502_with_one_empty_instance_and_one_failed_is_partial_not_none_returned(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # One instance answers with no bans, the other fails: the list is incomplete, not "nothing came back".
+    body = {"bw-a": _instance([]), "bw-b": {"status": "error", "msg": "internal error"}}
+    page = _real_list_bans_page(monkeypatch, 502, body)
+    assert page["result"]["status"] == "partial"
+
+    out = _run(LIST_BANS, [page], tmp_path)
+
+    assert (out["success"], out["complete"], out["count"]) == (False, False, 0)
+    assert "la liste des bans est incomplète" in out["message"]
+    assert "aucune instance n'a renvoyé ses bans" not in out["message"]
+
+
+@needs_node
+def test_list_bans_200_from_the_real_handler_is_still_complete(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    page = _real_list_bans_page(monkeypatch, 200, {"bw-a": _instance([_ban("10.0.0.1")])})
+
+    out = _run(LIST_BANS, [page], tmp_path)
+
+    assert (out["success"], out["complete"], out["count"]) == (True, True, 1)
 
 
 @needs_node
