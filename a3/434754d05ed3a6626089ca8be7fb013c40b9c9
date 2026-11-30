@@ -1,0 +1,27 @@
+requirements-build.in
+  s_b1d08c4c78a6cc::t_9acab78a12933c 2
+requirements.txt
+  s_b1d08c4c78a6cc::t_9824249ff0ebd7 475-477,489-491,493-495,497-499,501-503,508-510,512-514,516-518,520-522,526-528,533-535,542-544
+requirements-build.txt
+  s_b1d08c4c78a6cc::t_9824249ff0ebd7 7-9
+requirements.in
+  s_b1d08c4c78a6cc::t_532a7f268a0ff0 13-17
+requirements-dev.txt
+  s_b1d08c4c78a6cc::t_1d3a8a2a94e2a2 117-260,780-782,1760-1762,1775-1777,1781-1783,1787-1789,1793-1795,1801-1803,1807-1809,1813-1815,1819-1821,1826-1828,1834-1836,1844-1846,2723-2725
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "a3434754d05ed3a6626089ca8be7fb013c40b9c9",
+  "prompts": {},
+  "sessions": {
+    "s_b1d08c4c78a6cc": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "1eb2b48c-01a7-4da8-b1d8-a6bf0158a825",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "TheophileDiot <tdiot@bunkerity.com>"
+    }
+  }
+}
