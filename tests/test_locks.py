@@ -1,5 +1,6 @@
 """Lock-drift tests: the hash-pinned lock files must match pyproject.toml."""
 
+import json
 import re
 import tomllib
 from importlib import metadata
@@ -130,3 +131,18 @@ def _check_in_pins(requirements: list[str], source: Path) -> None:
 def test_in_pins_satisfy_pyproject() -> None:
     _check_in_pins(_pyproject()["dependencies"], RUNTIME_IN)
     _check_in_pins(_pyproject()["optional-dependencies"]["dev"], DEV_IN)
+
+
+def test_renovate_uv_constraint_matches_the_build_pin() -> None:
+    """Renovate regenerates the locks with `constraints.uv`; it must be the uv the locks name."""
+    config = json.loads((ROOT / "renovate.json").read_text())
+    pins = [p for p in _parse_in(BUILD_IN) if canonicalize_name(p.name) == "uv"]
+    assert len(pins) == 1, f"{BUILD_IN.name}: expected one uv pin, got {pins}"
+    pinned = next(spec.version for spec in pins[0].specifier if spec.operator == "==")
+    assert config["constraints"]["uv"] == pinned
+
+    # The custom manager that bumps `constraints.uv` together with the pin must still see it.
+    (manager,) = config["customManagers"]
+    pattern = manager["matchStrings"][0].replace("(?<", "(?P<")
+    found = re.findall(pattern, (ROOT / "renovate.json").read_text())
+    assert found == [pinned]

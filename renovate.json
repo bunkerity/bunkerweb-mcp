@@ -1,0 +1,49 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "github>bunkerity/renovate-config"
+  ],
+  "enabledManagers": ["github-actions", "dockerfile", "pip-compile", "custom.regex"],
+  "ignorePaths": ["packaging/**"],
+  "pip-compile": {
+    "managerFilePatterns": ["/^requirements(-[a-z]+)?\\.txt$/"]
+  },
+  "constraints": {
+    "python": "3.11",
+    "uv": "0.13.4"
+  },
+  "customManagers": [
+    {
+      "description": "constraints.uv above is the uv Renovate runs to regenerate the locks; keep it equal to the uv pin in requirements-build.in (tests/test_locks.py).",
+      "customType": "regex",
+      "managerFilePatterns": ["/^renovate\\.json$/"],
+      "matchStrings": ["\"uv\": \"(?<currentValue>[^\"]+)\""],
+      "depNameTemplate": "uv",
+      "datasourceTemplate": "pypi"
+    }
+  ],
+  "packageRules": [
+    {
+      "description": "Group Python updates into one weekly PR (Monday), except mcp and uv (next rules).",
+      "matchManagers": ["pip-compile"],
+      "matchPackageNames": ["!mcp", "!uv"],
+      "groupName": "python",
+      "addLabels": ["python"],
+      "schedule": ["before 9am on monday"]
+    },
+    {
+      "description": "uv is pinned in requirements-build.in (and locked by every lock header) and in constraints.uv of this file. One PR of its own bumps both, so the shared python group never fails tests/test_locks.py over a half-bumped pair.",
+      "matchPackageNames": ["uv"],
+      "groupName": "uv",
+      "addLabels": ["python"],
+      "schedule": ["before 9am on monday"]
+    },
+    {
+      "description": "mcp is also pinned exactly in pyproject.toml, which Renovate does not manage, and its SDK bumps are coordinated by hand (tripwire tests). No PR until approved on the dashboard.",
+      "matchManagers": ["pip-compile"],
+      "matchPackageNames": ["mcp"],
+      "dependencyDashboardApproval": true,
+      "addLabels": ["python"]
+    }
+  ]
+}

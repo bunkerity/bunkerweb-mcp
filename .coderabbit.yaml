@@ -56,6 +56,7 @@ reviews:
       - "DO NOT REVIEW"
     ignore_usernames:
       - "dependabot[bot]"
+      - "renovate[bot]"
       - "TheophileDiot"
       - "fl0ppy-d1sk"
 
@@ -109,7 +110,7 @@ reviews:
     - path: "requirements*.in"
       instructions: |
         These exact pins are the source for generated, hash-pinned requirements*.txt locks. Never hand-edit the locks.
-        Follow AGENTS.md's uv pip compile procedure: universal resolution, Python 3.11, generated hashes, and the runtime lock as the dev lock's constraint. Regenerate each affected lock, including Dependabot changes.
+        Follow AGENTS.md's uv pip compile procedure: universal resolution, Python 3.11, generated hashes, and the runtime lock as the dev lock's constraint. Regenerate each affected lock, including Renovate changes.
         Keep pyproject.toml dependency ranges compatible; only mcp has an exact SDK pin. Confirm lock tests cover supported Python versions and platform wheels.
 
     - path: "tests/**"

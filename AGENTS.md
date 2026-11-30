@@ -144,16 +144,31 @@ uv. Edit the `.in` file (and keep the `pyproject.toml` ranges compatible), then 
 commands; never hand-edit a `.txt` lock:
 
 ```bash
-uv pip compile --universal --python-version 3.11 --generate-hashes requirements-build.in -o requirements-build.txt
-uv pip compile --universal --python-version 3.11 --generate-hashes requirements.in -o requirements.txt
-uv pip compile --universal --python-version 3.11 --generate-hashes --constraint requirements.txt requirements-dev.in -o requirements-dev.txt
+uv pip compile --universal --python-version=3.11 --generate-hashes requirements-build.in --output-file=requirements-build.txt
+uv pip compile --universal --python-version=3.11 --generate-hashes requirements.in --output-file=requirements.txt
+uv pip compile --universal --python-version=3.11 --generate-hashes --constraint=requirements.txt requirements-dev.in --output-file=requirements-dev.txt
 ```
 
-Bump one package with `--upgrade-package <name>` on each command that locks it. Dependabot's
-`pip` updater bumps `.in`/`.txt` pairs with interpreter-specific `pip-compile`, not uv, so a
-Dependabot PR that touches `requirements*.txt` is never merged as-is: on its branch, the human
-regenerates the locks with the uv commands above (`--upgrade-package <name>`) and pushes. CI
-(`tests/test_locks.py` on 3.11–3.14, plus the arm64 image build) is the backstop.
+Bump one package with `--upgrade-package <name>` on each command that locks it. Run them with the
+uv pinned in `requirements-build.in` (`uvx uv@<version> pip compile ...` works), seeded from the
+current locks: without an upgrade flag only the header changes.
+
+The Renovate GitHub app opens the dependency PRs (`renovate.json`, on top of the org preset
+`github>bunkerity/renovate-config`). Its `pip-compile` manager regenerates the locks itself by
+re-running the command in each lock's header, so the header keeps the `=` forms above: Renovate
+rejects an option whose argument follows a space, and rejects `-o`. `constraints.uv` in
+`renovate.json` is the uv Renovate runs and must equal the `uv` pin in `requirements-build.in`
+(`tests/test_locks.py` fails otherwise). A `customManagers` regex entry tracks `constraints.uv` as
+PyPI `uv`, and a package rule groups both `uv` updates as `renovate/uv`, out of the `python` group,
+so one PR bumps the two pins and the lock together. A PR that touches `requirements*.txt` must
+show only pin and hash changes, never a changed header or a dropped `pip` or `setuptools` pin. CI (`tests/test_locks.py` on 3.11–3.14, plus the arm64 image build) is
+the backstop.
+
+`mcp` is the one package that `pyproject.toml` pins exactly (`mcp==2.3.0`), and Renovate does not
+manage that file, so `renovate.json` keeps `mcp` out of the weekly `python` group and holds its PR
+until someone approves it on the Renovate dashboard. When a maintainer approves an `mcp` PR, they
+bump `mcp==` in `pyproject.toml` on that branch, fix whatever the two SDK tripwire tests report,
+and merge it only once `tests/test_locks.py` passes.
 
 ## Coding Style & Naming Conventions
 
