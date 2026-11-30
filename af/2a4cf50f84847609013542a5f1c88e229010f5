@@ -1,0 +1,21 @@
+tests/test_release_scripts.py
+  s_30c2c7cc90ba2b::t_5699d1526ff34c 137-147
+scripts/check_release_version.py
+  s_30c2c7cc90ba2b::t_4e158a0b5b8a6f 49-50
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "af2a4cf50f84847609013542a5f1c88e229010f5",
+  "prompts": {},
+  "sessions": {
+    "s_30c2c7cc90ba2b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e58c99cc-beb1-4738-98ae-8a3425287dd6",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "TheophileDiot <tdiot@bunkerity.com>"
+    }
+  }
+}
