@@ -16,10 +16,31 @@
       "parameters": {
         "method": "POST",
         "url": "http://bw-mcp:8080/rpc",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
         "sendBody": true,
         "specifyBody": "json",
         "jsonBody": "={\"tool\": \"list_services\", \"id\": \"req-{{ $now.toFormat('X') }}\", \n  \"params\": {\n    \"with_drafts\": {{ $json.with_drafts !== false }}\n  }\n}",
-        "options": {}
+        "options": {
+          "pagination": {
+            "pagination": {
+              "paginationMode": "updateAParameterInEachRequest",
+              "parameters": {
+                "parameters": [
+                  {
+                    "type": "body",
+                    "name": "params",
+                    "value": "={{ ({ with_drafts: $json.with_drafts !== false, offset: $response.body?.result?.next_offset ?? 0 }) }}"
+                  }
+                ]
+              },
+              "paginationCompleteWhen": "other",
+              "completeExpression": "={{ $response.body?.result?.next_offset == null }}",
+              "limitPagesFetched": true,
+              "maxRequests": 100
+            }
+          }
+        }
       },
       "id": "http-list-services",
       "name": "HTTP Request - List Services",
@@ -28,11 +49,17 @@
       "position": [
         460,
         300
-      ]
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "bunkerweb-mcp-token",
+          "name": "BunkerWeb MCP token"
+        }
+      }
     },
     {
       "parameters": {
-        "jsCode": "// Formater la liste des services\nconst response = $input.item.json.result || $input.item.json;\nconst services = response.data || response.services || [];\n\nif (services.length === 0) {\n  return {\n    json: {\n      success: true,\n      message: \"Aucun service BunkerWeb configuré.\",\n      services: []\n    }\n  };\n}\n\nlet formattedText = `Services BunkerWeb configurés (${services.length}) :\\n\\n`;\n\nservices.forEach((svc, idx) => {\n  const status = svc.is_draft ? '📝 Brouillon' : '✅ En ligne';\n  const serviceName = svc.id || svc.SERVER_NAME || 'Unknown';\n  formattedText += `${idx + 1}. **${serviceName}** - ${status}\\n`;\n  formattedText += `   • Méthode: ${svc.method || 'N/A'}\\n`;\n  \n  if (svc.creation_date) {\n    const date = new Date(svc.creation_date).toLocaleString('fr-FR');\n    formattedText += `   • Créé le: ${date}\\n`;\n  }\n  \n  // Afficher quelques variables importantes si disponibles\n  if (svc.USE_MODSECURITY) {\n    formattedText += `   • ModSecurity: ${svc.USE_MODSECURITY}\\n`;\n  }\n  if (svc.USE_ANTIBOT) {\n    formattedText += `   • Antibot: ${svc.USE_ANTIBOT}\\n`;\n  }\n  formattedText += '\\n';\n});\n\nreturn {\n  json: {\n    success: true,\n    message: formattedText,\n    services: services,\n    count: services.length\n  }\n};"
+        "jsCode": "// Fusionner les pages (un item par page) puis formater la liste des services\nconst pages = $input.all().map((item) => item.json.result || item.json);\nconst services = pages.flatMap((page) => page.data || page.services || []);\nconst last = pages[pages.length - 1] || {};\nconst total = typeof last.total === 'number' ? last.total : services.length;\nconst complete = last.next_offset == null && services.length === total;\nconst warning = complete ? '' : ` ⚠️ liste incomplète : ${services.length} sur ${total}`;\n\nif (services.length === 0 && complete) {\n  return [{\n    json: {\n      success: true,\n      message: \"Aucun service BunkerWeb configuré.\",\n      services: [],\n      count: 0,\n      total: 0,\n      complete: true\n    }\n  }];\n}\n\nlet formattedText = `Services BunkerWeb configurés (${services.length})${warning} :\\n\\n`;\n\nservices.forEach((svc, idx) => {\n  const status = svc.is_draft ? '📝 Brouillon' : '✅ En ligne';\n  const serviceName = svc.id || svc.SERVER_NAME || 'Unknown';\n  formattedText += `${idx + 1}. **${serviceName}** - ${status}\\n`;\n  formattedText += `   • Méthode: ${svc.method || 'N/A'}\\n`;\n\n  if (svc.creation_date) {\n    const date = new Date(svc.creation_date).toLocaleString('fr-FR');\n    formattedText += `   • Créé le: ${date}\\n`;\n  }\n\n  // Afficher quelques variables importantes si disponibles\n  if (svc.USE_MODSECURITY) {\n    formattedText += `   • ModSecurity: ${svc.USE_MODSECURITY}\\n`;\n  }\n  if (svc.USE_ANTIBOT) {\n    formattedText += `   • Antibot: ${svc.USE_ANTIBOT}\\n`;\n  }\n  formattedText += '\\n';\n});\n\nreturn [{\n  json: {\n    success: true,\n    message: formattedText,\n    services: services,\n    count: services.length,\n    total: total,\n    complete: complete\n  }\n}];"
       },
       "id": "code-format-services",
       "name": "Code - Format Services",

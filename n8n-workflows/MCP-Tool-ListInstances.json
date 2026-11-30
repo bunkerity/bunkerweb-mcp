@@ -16,6 +16,8 @@
       "parameters": {
         "method": "POST",
         "url": "http://bw-mcp:8080/rpc",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
         "sendBody": true,
         "specifyBody": "json",
         "jsonBody": "={\"tool\": \"list_instances\", \"id\": \"req-{{ $now.toFormat('X') }}\", \n  \"params\": {}\n}",
@@ -30,7 +32,13 @@
       "position": [
         460,
         300
-      ]
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "bunkerweb-mcp-token",
+          "name": "BunkerWeb MCP token"
+        }
+      }
     },
     {
       "parameters": {

@@ -16,10 +16,31 @@
       "parameters": {
         "method": "POST",
         "url": "http://bw-mcp:8080/rpc",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
         "sendBody": true,
         "specifyBody": "json",
         "jsonBody": "={\"tool\": \"list_bans\", \"id\": \"req-{{ $now.toFormat('X') }}\", \n  \"params\": {}\n}",
-        "options": {}
+        "options": {
+          "pagination": {
+            "pagination": {
+              "paginationMode": "updateAParameterInEachRequest",
+              "parameters": {
+                "parameters": [
+                  {
+                    "type": "body",
+                    "name": "params",
+                    "value": "={{ ({ offset: $response.body?.result?.next_offset ?? 0 }) }}"
+                  }
+                ]
+              },
+              "paginationCompleteWhen": "other",
+              "completeExpression": "={{ $response.body?.result?.next_offset == null }}",
+              "limitPagesFetched": true,
+              "maxRequests": 100
+            }
+          }
+        }
       },
       "id": "http-list-bans",
       "name": "HTTP Request - List Bans",
@@ -28,11 +49,17 @@
       "position": [
         460,
         300
-      ]
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "bunkerweb-mcp-token",
+          "name": "BunkerWeb MCP token"
+        }
+      }
     },
     {
       "parameters": {
-        "jsCode": "// Formater la liste des bans\nconst response = $input.item.json.result || $input.item.json;\nconst data = response.data || response;\n\n// Collecter tous les bans de toutes les instances\nlet allBans = [];\nif (typeof data === 'object') {\n  for (const [instance, instanceData] of Object.entries(data)) {\n    // La structure réelle est instanceData.data (pas instanceData.bans)\n    const bans = instanceData.data || instanceData.bans || [];\n    if (Array.isArray(bans)) {\n      allBans = allBans.concat(bans.map(ban => ({\n        ...ban,\n        instance: instance\n      })));\n    }\n  }\n}\n\nif (allBans.length === 0) {\n  return {\n    json: {\n      success: true,\n      message: \"Aucune IP bannie actuellement.\",\n      bans: []\n    }\n  };\n}\n\nlet formattedText = `IPs bannies (${allBans.length}) :\\n\\n`;\n\nallBans.forEach((ban, idx) => {\n  formattedText += `${idx + 1}. **${ban.ip}**\\n`;\n  formattedText += `   • Instance: ${ban.instance}\\n`;\n  formattedText += `   • Raison: ${ban.reason || 'Non spécifiée'}\\n`;\n  \n  if (ban.exp === 0) {\n    formattedText += `   • Durée: Permanent\\n`;\n  } else {\n    const expiresIn = Math.floor(ban.exp / 3600);\n    formattedText += `   • Expire dans: ${expiresIn}h\\n`;\n  }\n  \n  if (ban.service) {\n    formattedText += `   • Service: ${ban.service}\\n`;\n  } else {\n    formattedText += `   • Scope: Global\\n`;\n  }\n  \n  if (ban.country) {\n    formattedText += `   • Pays: ${ban.country}\\n`;\n  }\n  \n  formattedText += '\\n';\n});\n\nreturn {\n  json: {\n    success: true,\n    message: formattedText,\n    bans: allBans,\n    count: allBans.length\n  }\n};"
+        "jsCode": "// Fusionner les pages (un item par page) puis formater la liste des bans\nconst pages = $input.all().map((item) => item.json.result || item.json);\n\n// Collecter tous les bans, groupés par instance : chaque page répète toutes les instances,\n// avec seulement les bans de sa fenêtre.\nconst perInstance = new Map();\nconst addBans = (instance, bans) => {\n  if (!perInstance.has(instance)) {\n    perInstance.set(instance, []);\n  }\n  if (Array.isArray(bans)) {\n    perInstance.get(instance).push(...bans);\n  }\n};\nfor (const page of pages) {\n  const data = page.data || page;\n  if (Array.isArray(data)) {\n    addBans('inconnue', data);\n  } else if (data && typeof data === 'object') {\n    for (const [instance, instanceData] of Object.entries(data)) {\n      // La structure réelle est instanceData.data (pas instanceData.bans)\n      addBans(instance, instanceData && (instanceData.data || instanceData.bans));\n    }\n  }\n}\nconst allBans = [...perInstance].flatMap(([instance, bans]) =>\n  bans.map((ban) => ({ ...ban, instance: instance }))\n);\n\nconst last = pages[pages.length - 1] || {};\nconst total = typeof last.total === 'number' ? last.total : allBans.length;\nconst complete = last.next_offset == null && allBans.length === total;\nconst warning = complete ? '' : ` ⚠️ liste incomplète : ${allBans.length} sur ${total}`;\n\nif (allBans.length === 0 && complete) {\n  return [{\n    json: {\n      success: true,\n      message: \"Aucune IP bannie actuellement.\",\n      bans: [],\n      count: 0,\n      total: 0,\n      complete: true\n    }\n  }];\n}\n\nlet formattedText = `IPs bannies (${allBans.length})${warning} :\\n\\n`;\n\nallBans.forEach((ban, idx) => {\n  formattedText += `${idx + 1}. **${ban.ip}**\\n`;\n  formattedText += `   • Instance: ${ban.instance}\\n`;\n  formattedText += `   • Raison: ${ban.reason || 'Non spécifiée'}\\n`;\n\n  if (ban.exp === 0) {\n    formattedText += `   • Durée: Permanent\\n`;\n  } else {\n    const expiresIn = Math.floor(ban.exp / 3600);\n    formattedText += `   • Expire dans: ${expiresIn}h\\n`;\n  }\n\n  if (ban.service) {\n    formattedText += `   • Service: ${ban.service}\\n`;\n  } else {\n    formattedText += `   • Scope: Global\\n`;\n  }\n\n  if (ban.country) {\n    formattedText += `   • Pays: ${ban.country}\\n`;\n  }\n\n  formattedText += '\\n';\n});\n\nreturn [{\n  json: {\n    success: true,\n    message: formattedText,\n    bans: allBans,\n    count: allBans.length,\n    total: total,\n    complete: complete\n  }\n}];"
       },
       "id": "code-format-bans",
       "name": "Code - Format Bans",

@@ -43,17 +43,32 @@ These workflows are used by `BunkerWeb-AI-Agent.json`.
 | Sub-workflow | Description | Parameters |
 |--------------|-------------|------------|
 | **MCP-Tool-SearchDocs.json** | Search documentation | `query`, `limit`, `min_score` |
-| **MCP-Tool-ListServices.json** | List services | `with_drafts` |
+| **MCP-Tool-ListServices.json** | List services, all pages | `with_drafts` |
 | **MCP-Tool-GetService.json** | Service details | `service`, `full` |
 | **MCP-Tool-CreateService.json** | Create service | `server_name`, `is_draft`, `variables` |
 | **MCP-Tool-UpdateService.json** | Update service | `service`, `server_name`, `is_draft`, `variables` |
 | **MCP-Tool-DeleteService.json** | Delete service | `service` |
-| **MCP-Tool-ListBans.json** | List banned IPs | None |
+| **MCP-Tool-ListBans.json** | List banned IPs, all pages, grouped by instance | None |
 | **MCP-Tool-BanIP.json** | Ban IP(s) | `bans` (array) |
 | **MCP-Tool-UnbanIP.json** | Unban IP(s) | `bans` (array) |
 | **MCP-Tool-GlobalConfig.json** | Global config | `full`, `methods` |
 | **MCP-Tool-ListInstances.json** | List instances | None |
 | **MCP-Tool-ReloadConfig.json** | Reload config | `test` (boolean) |
+
+### Paged list tools (0.8.0 and later)
+
+`list_services`, `list_bans`, `list_jobs` and `list_cache_files` return one page. They take
+`limit` (1 to 1000; default 100, 20 for `list_jobs`) and `offset` (default 0), and add
+`total`, `returned` and `next_offset` to the result. `next_offset` is `null` on the last page.
+
+`MCP-Tool-ListServices.json` and `MCP-Tool-ListBans.json` read every page. Their **HTTP Request**
+node uses the pagination option "Update a Parameter in Each Request": it sends the next
+`offset` until `next_offset` is `null` (at most 100 requests). The **Code** node merges the pages,
+keeps the per-instance grouping for bans, and returns `count` (items merged) and `total` (from the
+last page). If paging stops early, the message says `liste incomplète : <count> sur <total>` and
+`complete` is `false`.
+
+Neither workflow calls `list_jobs` or `list_cache_files`.
 
 ---
 
@@ -67,18 +82,29 @@ These workflows are used by `BunkerWeb-AI-Agent.json`.
 3. Add your OpenAI API key
 4. Save
 
-#### (Optional) Bearer Token for MCP
+#### Bearer Token for MCP (required from 0.8.0)
 
-If your MCP server requires authentication:
+The MCP server checks `BUNKERWEB_WEBSOCKET_TOKEN` on `/rpc` whenever it is set, and refuses to
+start without it unless `MCP_READ_ONLY=true` or `MCP_ALLOW_UNAUTHENTICATED=true`. Every HTTP
+Request node that calls the server uses a **Header Auth** credential, never a token written in
+the workflow:
 
-1. Create a **Header Auth** credential
-2. Header Name: `Authorization`
-3. Value: `Bearer <your-token>`
-4. Add this credential to HTTP Request nodes
+1. In n8n: **Settings** → **Credentials** → **Add Credential** → **Header Auth**
+2. Name: `BunkerWeb MCP token`
+3. Header Name: `Authorization`
+4. Header Value: `Bearer <BUNKERWEB_WEBSOCKET_TOKEN>`
+5. Save, then open each imported workflow and select this credential on its HTTP Request node.
+   The files reference a placeholder credential, so n8n asks for it after import.
+
+The old `x-mcp-token` header is a deprecated alias on `/rpc`. Do not use it in workflows.
+
+The server also checks the `Host` header: add the name n8n uses (`bw-mcp:8080` here) to
+`MCP_ALLOWED_HOSTS`. `/rpc` needs `Content-Type: application/json`, which the HTTP Request
+nodes send. n8n sends no `Origin` header, so `MCP_ALLOWED_ORIGINS` stays empty.
 
 ### Step: Verify MCP Configuration
 
-By default, workflows use `http://mcp:8080` to access the MCP server.
+By default, the sub-workflows call `http://bw-mcp:8080/rpc`.
 
 **If your configuration is different:**
 
@@ -188,10 +214,10 @@ The IP is now blocked on all your services.
 
 ### Modifying MCP URLs
 
-If your MCP server is elsewhere than `http://mcp:8080`, modify in **each HTTP Request node**:
+If your MCP server is elsewhere than `http://bw-mcp:8080`, modify in **each HTTP Request node**:
 
 ```json
-"url": "http://YOUR-MCP-URL:8080/mcp/v1/tools/TOOL_NAME/call"
+"url": "http://YOUR-MCP-URL:8080/rpc"
 ```
 
 ---
@@ -214,10 +240,14 @@ If your MCP server is elsewhere than `http://mcp:8080`, modify in **each HTTP Re
 
 **1. Test the MCP endpoint directly:**
 ```bash
-curl -X POST http://mcp:8080/mcp/v1/tools/list_services/call \
+curl -X POST http://bw-mcp:8080/rpc \
+  -H "Authorization: Bearer <BUNKERWEB_WEBSOCKET_TOKEN>" \
   -H "Content-Type: application/json" \
-  -d '{"arguments": {"with_drafts": true}}'
+  -d '{"tool": "list_services", "params": {"with_drafts": true, "limit": 100, "offset": 0}}'
 ```
+
+`401` means the token is missing or wrong. `421` means the `Host` is not in `MCP_ALLOWED_HOSTS`.
+`415` means the `Content-Type` is not `application/json`.
 
 **2. Check MCP server logs:**
 ```bash

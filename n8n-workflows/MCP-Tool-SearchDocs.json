@@ -16,6 +16,8 @@
       "parameters": {
         "method": "POST",
         "url": "http://bw-mcp:8080/rpc",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
         "sendBody": true,
         "specifyBody": "json",
         "jsonBody": "={\"tool\": \"search_bunkerweb_docs\", \"id\": \"req-{{ $now.toFormat('X') }}\", \n  \"params\": {\n    \"query\": \"{{ $json.query?.query || $json.q || $json.search_query || '' }}\",\n    \"limit\": {{ $json.query?.limit || $json.limit || 5 }},\n    \"min_score\": {{ $json.query?.min_score || $json.min_score || 0.3 }},\n    \"category\": \"{{ $json.query?.category || $json.category || '' }}\"\n  }\n}",
@@ -30,7 +32,13 @@
       "position": [
         460,
         300
-      ]
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "bunkerweb-mcp-token",
+          "name": "BunkerWeb MCP token"
+        }
+      }
     },
     {
       "parameters": {

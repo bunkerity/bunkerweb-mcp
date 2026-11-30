@@ -237,6 +237,8 @@
     {
       "parameters": {
         "url": "={{ $json.mcpUrl }}/mcp/v1/tools/{{ $json.toolName }}/call",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
         "sendBody": true,
         "bodyParameters": {
           "parameters": [
@@ -258,7 +260,13 @@
         576,
         -320
       ],
-      "notes": "Appel générique au serveur MCP BunkerWeb"
+      "notes": "Appel générique au serveur MCP BunkerWeb",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "bunkerweb-mcp-token",
+          "name": "BunkerWeb MCP token"
+        }
+      }
     },
     {
       "parameters": {
