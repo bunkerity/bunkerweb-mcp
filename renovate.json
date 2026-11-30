@@ -39,9 +39,10 @@
       "schedule": ["before 9am on monday"]
     },
     {
-      "description": "mcp is also pinned exactly in pyproject.toml, which Renovate does not manage, and its SDK bumps are coordinated by hand (tripwire tests). No PR until approved on the dashboard.",
+      "description": "mcp is also pinned exactly in pyproject.toml, which Renovate does not manage, and its SDK bumps are coordinated by hand (tripwire tests). No PR until approved on the dashboard. groupName null keeps it out of the shared preset's python group.",
       "matchManagers": ["pip-compile"],
       "matchPackageNames": ["mcp"],
+      "groupName": null,
       "dependencyDashboardApproval": true,
       "addLabels": ["python"]
     }
