@@ -1,0 +1,19 @@
+Dockerfile
+  s_5dfcb8a18f376a::t_2cc748759042ff 36
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "650f8355bd6f3ab805be9c0cd0ac3c981bb12767",
+  "prompts": {},
+  "sessions": {
+    "s_5dfcb8a18f376a": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "58a54005-2115-4b48-8f5c-69ade95b97e1",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "TheophileDiot <tdiot@bunkerity.com>"
+    }
+  }
+}
