@@ -55,6 +55,35 @@ def _is_retryable(exc: BaseException) -> bool:
     return isinstance(exc, httpx.RequestError)
 
 
+_BANS_502_MESSAGE = {
+    "partial": "BunkerWeb answered 502: the ban list is incomplete.",
+    "error": "BunkerWeb answered 502: no instance returned its bans.",
+}
+
+
+def _bans_502_message(status: str | None, detail: str | None) -> str:
+    """Word a 502 on ``GET /bans``, keeping BunkerWeb's own detail when there is one."""
+    base = _BANS_502_MESSAGE.get(status or "", _BANS_502_MESSAGE["error"])
+    return f"{base} ({detail})" if detail else base
+
+
+def _is_host_entry(value: Any) -> bool:
+    """A per-instance entry carries its own string ``status`` (ApiCaller.send_to_apis)."""
+    return isinstance(value, dict) and isinstance(value.get("status"), str)
+
+
+def _is_status_envelope(payload: dict[str, Any]) -> bool:
+    """Tell a status envelope from an instance map by the shape of its values.
+
+    Instance hostnames are keys of the map, so ``status``, ``message`` or ``data`` can be a
+    hostname. The envelope's ``status``/``message``/``msg`` are strings; a host's value is an
+    object with its own status.
+    """
+    if any(isinstance(payload.get(key), str) for key in ("status", "message", "msg")):
+        return True
+    return "data" in payload and not _is_host_entry(payload["data"])
+
+
 def _segment(value: str, field: str) -> str:
     """Validate and percent-encode one API path segment.
 
@@ -294,14 +323,24 @@ class BunkerWebClient:
             allowed_statuses={HTTPStatus.BAD_GATEWAY},
         )
         payload = response.json()
-        if isinstance(payload, dict) and {"status", "message", "data"} & set(payload.keys()):
-            return BansResponse.model_validate(payload)
+        # A 502 means BunkerWeb could not reach every instance (ApiCaller.send_to_apis); the
+        # body only holds the instances that answered, so it can never read as plain success.
+        upstream_failed = response.status_code == HTTPStatus.BAD_GATEWAY
+        if isinstance(payload, dict) and _is_status_envelope(payload):
+            wrapped = BansResponse.model_validate(payload)
+            if upstream_failed and (wrapped.status or "").lower() in {"", "success"}:
+                wrapped.status = "partial" if wrapped.data else "error"
+            if upstream_failed:
+                detail = wrapped.message or (wrapped.model_extra or {}).get("msg")
+                wrapped.message = _bans_502_message(wrapped.status, detail and str(detail))
+            return wrapped
 
         overall_status = "success"
         messages: list[str] = []
+        failures: list[str] = []
         node_statuses: list[str] = []
         if isinstance(payload, dict):
-            for details in payload.values():
+            for host, details in payload.items():
                 if isinstance(details, dict):
                     status_value = details.get("status")
                     if isinstance(status_value, str):
@@ -309,6 +348,8 @@ class BunkerWebClient:
                     msg = details.get("msg") or details.get("message")
                     if msg:
                         messages.append(str(msg))
+                    if isinstance(status_value, str) and status_value.lower() != "success":
+                        failures.append(f"{host}: {status_value}" + (f" ({msg})" if msg else ""))
         if node_statuses:
             if all(status == "success" for status in node_statuses):
                 overall_status = "success"
@@ -316,7 +357,11 @@ class BunkerWebClient:
                 overall_status = "partial"
             else:
                 overall_status = "error"
-        message = "; ".join(filter(None, messages)) or None
+        if upstream_failed:
+            overall_status = "partial" if "success" in node_statuses else "error"
+            message: str | None = _bans_502_message(overall_status, "; ".join(failures))
+        else:
+            message = "; ".join(filter(None, messages)) or None
         return BansResponse(status=overall_status, message=message, data=payload)
 
     async def ban(self, bans: Iterable[BanRequestModel]) -> BansResponse:

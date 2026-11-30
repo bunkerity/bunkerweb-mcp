@@ -658,22 +658,122 @@ async def test_ban_requires_payload() -> None:
         await client.close()
 
 
-@pytest.mark.asyncio
-async def test_list_bans_accepts_bad_gateway() -> None:
-    payload = {"node-a": {"status": "success", "msg": ""}}
-
+async def _list_bans_for(status_code: int, payload: Any) -> BansResponse:
     async def handler(_: httpx.Request) -> httpx.Response:
-        return httpx.Response(502, json=payload)
+        return httpx.Response(status_code, json=payload)
 
     async with httpx.AsyncClient(
         transport=httpx.MockTransport(handler), base_url="http://testserver"
     ) as async_client:
         client = BunkerWebClient(_make_settings(), client=async_client)
-        result = await client.list_bans()
-        assert isinstance(result, BansResponse)
-        assert result.status == "success"
-        assert result.data == payload
-        await client.close()
+        try:
+            return await client.list_bans()
+        finally:
+            await client.close()
+
+
+@pytest.mark.asyncio
+async def test_list_bans_502_with_only_successful_instances_is_partial() -> None:
+    # BunkerWeb answers 502 with a map of the instances that responded when another one is down;
+    # the unreachable instance is absent from the map (ApiCaller.send_to_apis).
+    payload = {"node-a": {"status": "success", "data": [{"ip": "1.2.3.4", "exp": 0}]}}
+    result = await _list_bans_for(502, payload)
+    assert isinstance(result, BansResponse)
+    assert result.status == "partial"
+    assert result.message
+    assert result.data == payload
+
+
+@pytest.mark.asyncio
+async def test_list_bans_502_all_down_body_is_error() -> None:
+    # BunkerWeb answers 502 with this body when no instance responds (routers/bans.py).
+    result = await _list_bans_for(502, {"status": "error", "msg": "internal error"})
+    assert result.status == "error"
+    assert result.message
+
+
+@pytest.mark.asyncio
+async def test_list_bans_502_wrapped_success_is_not_plain_success() -> None:
+    with_data = await _list_bans_for(502, {"status": "success", "data": [{"ip": "1.2.3.4"}]})
+    assert with_data.status == "partial"
+    assert with_data.data == [{"ip": "1.2.3.4"}]
+    without_data = await _list_bans_for(502, {"status": "success", "data": []})
+    assert without_data.status == "error"
+
+
+@pytest.mark.asyncio
+async def test_list_bans_502_unusable_payload_is_error() -> None:
+    assert (await _list_bans_for(502, {})).status == "error"
+    assert (await _list_bans_for(502, {"node-a": {"status": "error", "msg": "x"}})).status == (
+        "error"
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status_code", [200, 502])
+@pytest.mark.parametrize("host", ["status", "message", "data", "msg"])
+async def test_list_bans_hostnames_that_match_envelope_keys_keep_their_bans(
+    status_code: int, host: str
+) -> None:
+    # Hostnames are map keys, so one can be named like an envelope key.
+    payload = {
+        host: {"status": "success", "data": [{"ip": "1.2.3.4", "exp": 0}]},
+        "node-b": {"status": "success", "data": [{"ip": "5.6.7.8", "exp": 0}]},
+    }
+    result = await _list_bans_for(status_code, payload)
+    assert result.data == payload
+    assert result.status == ("success" if status_code == 200 else "partial")
+
+
+@pytest.mark.asyncio
+async def test_list_bans_502_host_named_status_does_not_hide_a_failure() -> None:
+    payload = {
+        "status": {"status": "success", "data": []},
+        "node-b": {"status": "error", "msg": "boom"},
+    }
+    result = await _list_bans_for(502, payload)
+    assert result.data == payload
+    assert result.status == "partial"
+    assert result.message
+    assert "node-b: error (boom)" in result.message
+
+
+@pytest.mark.asyncio
+async def test_list_bans_502_every_instance_responded_one_answered_500() -> None:
+    # ApiCaller keeps the body of an instance that answered HTTP 500, so every instance is in
+    # the map and BunkerWeb still answers 502.
+    payload = {
+        "node-a": {"status": "success", "data": [{"ip": "1.2.3.4", "exp": 0}]},
+        "node-b": {"status": "error", "msg": "internal error"},
+    }
+    result = await _list_bans_for(502, payload)
+    assert result.status == "partial"
+    assert result.data == payload
+    assert result.message == (
+        "BunkerWeb answered 502: the ban list is incomplete. (node-b: error (internal error))"
+    )
+    assert "did not respond" not in result.message
+
+
+@pytest.mark.asyncio
+async def test_list_bans_502_envelope_keeps_the_upstream_detail() -> None:
+    result = await _list_bans_for(502, {"status": "error", "msg": "internal error"})
+    assert result.status == "error"
+    assert result.message == (
+        "BunkerWeb answered 502: no instance returned its bans. (internal error)"
+    )
+    kept = await _list_bans_for(502, {"status": "partial", "message": "one down", "data": [1]})
+    assert kept.status == "partial"
+    assert kept.message == "BunkerWeb answered 502: the ban list is incomplete. (one down)"
+
+
+@pytest.mark.asyncio
+async def test_list_bans_200_map_keeps_status_derivation() -> None:
+    ok = {"node-a": {"status": "success", "data": []}}
+    assert (await _list_bans_for(200, ok)).status == "success"
+    mixed = {"node-a": {"status": "success", "data": []}, "node-b": {"status": "error"}}
+    assert (await _list_bans_for(200, mixed)).status == "partial"
+    assert (await _list_bans_for(200, {"node-b": {"status": "error"}})).status == "error"
 
 
 @pytest.mark.asyncio

@@ -4,8 +4,10 @@ from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock
 
+import httpx
 import pytest
 
+from bunkerweb_mcp.client import BunkerWebClient
 from bunkerweb_mcp.config import Settings
 from bunkerweb_mcp.exceptions import BunkerWebError, ToolExecutionError, ToolValidationError
 from bunkerweb_mcp.prompt_catalog import PromptCatalog, load_catalog
@@ -1508,3 +1510,89 @@ async def test_unbounded_context_returns_complete_lists(no_cache: Settings) -> N
     assert len(_ips(bans)["bw-b"]) == 3
     assert "next_offset" not in services
     assert "note" not in bans
+
+
+async def _list_bans_through_client(
+    status_code: int, body: Any, arguments: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    """Run the real client, handler and paging against a BunkerWeb reply."""
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda _: httpx.Response(status_code, json=body)),
+        base_url="http://testserver",
+    ) as http:
+        client = BunkerWebClient(
+            Settings.model_validate({"BUNKERWEB_BASE_URL": "http://t"}), client=http
+        )
+        tool = Tools(client).get_tool("list_bans")
+        assert tool is not None
+        result: dict[str, Any] = await tool(arguments or {})
+        return result
+
+
+@pytest.mark.asyncio
+async def test_list_bans_upstream_502_with_one_instance_down_is_partial(
+    no_cache: Settings,
+) -> None:
+    # BunkerWeb 502 map holds only the instance that answered (ApiCaller.send_to_apis).
+    body = {"bw-a": {"status": "success", "data": [_ban("10.0.1.1")]}}
+
+    result = await _list_bans_through_client(502, body)
+
+    assert result["status"] == "partial"
+    assert result["message"]
+    assert _ips(result) == {"bw-a": ["10.0.1.1"]}
+
+
+@pytest.mark.asyncio
+async def test_list_bans_upstream_502_with_every_instance_down_is_error(
+    no_cache: Settings,
+) -> None:
+    result = await _list_bans_through_client(502, {"status": "error", "msg": "internal error"})
+
+    assert result["status"] == "error"
+    assert result["message"]
+    assert "data" not in result
+
+
+@pytest.mark.asyncio
+async def test_list_bans_upstream_502_when_every_instance_responded_and_one_failed(
+    no_cache: Settings,
+) -> None:
+    # ApiCaller keeps the body of an instance that answered HTTP 500: all instances are listed.
+    body = {
+        "bw-a": {"status": "success", "data": [_ban("10.0.1.1")]},
+        "bw-b": {"status": "error", "msg": "internal error"},
+    }
+
+    result = await _list_bans_through_client(502, body)
+
+    assert result["status"] == "partial"
+    assert "the ban list is incomplete" in result["message"]
+    assert "bw-b: error (internal error)" in result["message"]
+    assert _ips(result)["bw-a"] == ["10.0.1.1"]
+
+
+@pytest.mark.asyncio
+async def test_list_bans_hostnames_named_like_envelope_keys_keep_their_bans(
+    no_cache: Settings,
+) -> None:
+    body = {
+        "status": {"status": "success", "data": [_ban("10.0.1.1")]},
+        "message": {"status": "success", "data": [_ban("10.0.1.2")]},
+        "data": {"status": "success", "data": [_ban("10.0.1.3")]},
+    }
+
+    result = await _list_bans_through_client(502, body)
+
+    assert result["status"] == "partial"
+    assert _ips(result) == {"status": ["10.0.1.1"], "message": ["10.0.1.2"], "data": ["10.0.1.3"]}
+
+
+@pytest.mark.asyncio
+async def test_list_bans_upstream_200_stays_success(no_cache: Settings) -> None:
+    body = {"bw-a": {"status": "success", "data": [_ban("10.0.1.1")]}}
+
+    result = await _list_bans_through_client(200, body)
+
+    assert result["status"] == "success"
+    assert "message" not in result
