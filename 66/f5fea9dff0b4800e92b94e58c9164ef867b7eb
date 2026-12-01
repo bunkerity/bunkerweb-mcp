@@ -1,0 +1,19 @@
+tests/test_cache.py
+  s_bd8d0a085c036a::t_8112615cf682dc 1-12
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "66f5fea9dff0b4800e92b94e58c9164ef867b7eb",
+  "prompts": {},
+  "sessions": {
+    "s_bd8d0a085c036a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23102-c636-7870-bf5f-3f176f284226",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "TheophileDiot <tdiot@bunkerity.com>"
+    }
+  }
+}
