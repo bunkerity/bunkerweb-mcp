@@ -1,0 +1,37 @@
+.github/workflows/ci.yml
+  s_68b95b068dee0b::t_ddc2d347dcba6c 233-234
+  s_9167c4f0df3463::t_889c6293bbe470 232,235-238
+  s_46df1ff5b87218::t_2b4495c70414b7 239,244
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "bc14e8ab5a0f94bb79fdb374f04adcb875da79e0",
+  "prompts": {},
+  "sessions": {
+    "s_46df1ff5b87218": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23105-3536-79a3-892c-e787b7c7766f",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "TheophileDiot <tdiot@bunkerity.com>"
+    },
+    "s_68b95b068dee0b": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23102-b30e-7162-a310-c7d5fe71aaab",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "TheophileDiot <tdiot@bunkerity.com>"
+    },
+    "s_9167c4f0df3463": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a230fd-9295-7ff0-953e-b70d23972fdc",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "TheophileDiot <tdiot@bunkerity.com>"
+    }
+  }
+}
