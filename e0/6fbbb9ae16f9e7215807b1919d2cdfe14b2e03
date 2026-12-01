@@ -1,0 +1,21 @@
+packaging/linux/smoke-test.sh
+  s_bd8d0a085c036a::t_fe2867698ae4c8 195,199,225-232,234-248,250-251,259,382
+tests/test_linux_packaging.py
+  s_bd8d0a085c036a::t_65d1973fcb6936 765-771
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "e06fbbb9ae16f9e7215807b1919d2cdfe14b2e03",
+  "prompts": {},
+  "sessions": {
+    "s_bd8d0a085c036a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23102-c636-7870-bf5f-3f176f284226",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "TheophileDiot <tdiot@bunkerity.com>"
+    }
+  }
+}
