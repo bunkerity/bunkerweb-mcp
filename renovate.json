@@ -45,6 +45,13 @@
       "groupName": null,
       "dependencyDashboardApproval": true,
       "addLabels": ["python"]
+    },
+    {
+      "description": "The python-version inputs of actions/setup-python stay on the 3.11 floor of requires-python; the 3.11 to 3.14 test matrix is listed by hand.",
+      "matchManagers": ["github-actions"],
+      "matchDepTypes": ["uses-with"],
+      "matchDepNames": ["python"],
+      "enabled": false
     }
   ]
 }
