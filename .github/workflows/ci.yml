@@ -229,12 +229,19 @@ jobs:
             --publish 8080:8080 local/bunkerweb-mcp:arm64
       - name: Check health
         run: |
-          for _ in {1..60}; do
-            if curl --fail --silent http://127.0.0.1:8080/health; then
+          # Startup imports the app twice (prestart check, then uvicorn), about 30 s each under QEMU.
+          deadline=$((SECONDS + 180))
+          while (( SECONDS < deadline )); do
+            if [ "$(docker inspect --format '{{.State.Running}}' bunkerweb-mcp-arm64)" != true ]; then
+              docker inspect --format '{{json .State}}' bunkerweb-mcp-arm64
+              exit 1
+            fi
+            if curl --max-time 2 --fail --silent http://127.0.0.1:8080/health; then
               exit 0
             fi
             sleep 1
           done
+          echo "No healthy answer from the ARM64 container within 180 s."
           exit 1
       - name: Generate Trivy report
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
