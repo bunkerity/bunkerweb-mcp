@@ -1,0 +1,19 @@
+renovate.json
+  s_0fed62ed4d45a4::t_6141ad6f641334 48-54
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "02124d04993ac6e24666279507cbb56383b59103",
+  "prompts": {},
+  "sessions": {
+    "s_0fed62ed4d45a4": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "83257a23-bbff-4fc4-8f27-00eb7c4a59db",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "TheophileDiot <tdiot@bunkerity.com>"
+    }
+  }
+}
