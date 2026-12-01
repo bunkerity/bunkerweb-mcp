@@ -762,7 +762,13 @@ def test_smoke_test_shellcheck_clean() -> None:
 def test_smoke_test_covers_the_release_risks() -> None:
     text = SMOKE.read_text(encoding="utf-8")
     for needle in (
-        "x-mcp-token",  # /mcp/ is called with the client token from mcp.env
+        "post(initialize, {})",  # same valid request without credentials
+        "exc.code == 401",
+        'exc.headers.get("WWW-Authenticate", "")',
+        'challenge.split()[:1] == ["bearer"]',
+        'raise AssertionError("MCP initialize accepted a missing token")',
+        '{"Authorization": f"Bearer {token}"}',
+        'post(initialize, {"x-mcp-token": token})',  # deprecated alias still works
         "--systemd",
         "MainPID",  # the running service restarts on upgrade
         ".rpmnew",  # no config backup files after an upgrade

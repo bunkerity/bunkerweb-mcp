@@ -192,11 +192,11 @@ WRITE_TOOL = re.compile(
 )
 
 
-def post(payload, token, protocol=None):
+def post(payload, credentials, protocol=None):
     headers = {
         "Content-Type": "application/json",
         "Accept": "application/json, text/event-stream",
-        "x-mcp-token": token,
+        **credentials,
     }
     if protocol:
         headers["MCP-Protocol-Version"] = protocol
@@ -222,22 +222,33 @@ def health():
 
 def tools():
     token = os.environ["SMOKE_MCP_TOKEN"]
-    init = post(
-        {
-            "jsonrpc": "2.0",
-            "id": 1,
-            "method": "initialize",
-            "params": {
-                "protocolVersion": "2025-06-18",
-                "capabilities": {},
-                "clientInfo": {"name": "smoke-test", "version": "0"},
-            },
+    initialize = {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {
+            "protocolVersion": "2025-06-18",
+            "capabilities": {},
+            "clientInfo": {"name": "smoke-test", "version": "0"},
         },
-        token,
-    )
+    }
+    try:
+        post(initialize, {})
+    except urllib.error.HTTPError as exc:
+        assert exc.code == 401, f"missing token returned HTTP {exc.code}, expected 401"
+        challenge = exc.headers.get("WWW-Authenticate", "").lower()
+        assert challenge.split()[:1] == ["bearer"], "missing Bearer challenge"
+        print("missing token returned HTTP 401 with Bearer challenge")
+    else:
+        raise AssertionError("MCP initialize accepted a missing token")
+
+    legacy = post(initialize, {"x-mcp-token": token})
+    assert legacy["result"]["protocolVersion"], "legacy x-mcp-token initialize failed"
+    bearer = {"Authorization": f"Bearer {token}"}
+    init = post(initialize, bearer)
     protocol = init["result"]["protocolVersion"]
-    post({"jsonrpc": "2.0", "method": "notifications/initialized"}, token, protocol)
-    listing = post({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}, token, protocol)
+    post({"jsonrpc": "2.0", "method": "notifications/initialized"}, bearer, protocol)
+    listing = post({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}, bearer, protocol)
     found = listing["result"]["tools"]
     assert found, "tools/list returned no tools"
     for tool in found:
@@ -245,7 +256,7 @@ def tools():
         assert not WRITE_TOOL.match(name), f"write tool {name} is exposed"
         hint = (tool.get("annotations") or {}).get("readOnlyHint")
         assert hint is not False, f"{name} is annotated as a write tool"
-    print(f"{len(found)} read-only tools")
+    print(f"Bearer tools/list returned {len(found)} read-only tools")
 
 
 if __name__ == "__main__":
@@ -368,7 +379,7 @@ service_start
 probe health 60 || fail "GET /health did not answer 200"
 ok "GET /health answers 200"
 tools_out=$(probe tools 30) || fail "MCP initialize + tools/list failed"
-ok "MCP tools/list with x-mcp-token: $tools_out"
+ok "MCP auth and tools/list: $tools_out"
 assert_eq "the service runs as $SVC_USER" "$(stat -c %U "/proc/$(service_pid)")" "$SVC_USER"
 pid_a=$(service_pid)
 
