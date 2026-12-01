@@ -149,6 +149,14 @@ uv pip compile --universal --python-version=3.11 --generate-hashes requirements.
 uv pip compile --universal --python-version=3.11 --generate-hashes --constraint=requirements.txt requirements-dev.in --output-file=requirements-dev.txt
 ```
 
+A package that is both a dev pin and a runtime lock entry is pinned once, in `requirements.in`
+(today `asgiref`: transitive at runtime, imported by `tests/asgi.py`). Renovate regenerates the
+locks one package file at a time (`requirements.in` first, then `requirements-dev.in`, then
+`requirements-build.in`) and compiles the dev lock against whatever `requirements.txt` holds at
+that moment. A second exact pin of the same package in `requirements-dev.in` cannot resolve
+against the runtime lock after any bump or lock maintenance. `tests/test_locks.py` checks the dev
+extra of `pyproject.toml` against both `.in` files for that reason.
+
 Bump one package with `--upgrade-package <name>` on each command that locks it. Run them with the
 uv pinned in `requirements-build.in` (`uvx uv@<version> pip compile ...` works), seeded from the
 current locks: without an upgrade flag only the header changes.

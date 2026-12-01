@@ -34,7 +34,7 @@ asgiref==3.12.1 \
     --hash=sha256:fe386d1c2bff7259ea95929266d12a8cf9a8b5a1c2598402967d8792e7a7c094
     # via
     #   -c requirements.txt
-    #   -r requirements-dev.in
+    #   -r requirements.in
     #   opentelemetry-instrumentation-asgi
 ast-serialize==0.13.0 \
     --hash=sha256:017ddd4f22e727ef93e66df2d53340a6ff809b7e34cc2218f67918ae6239aad0 \

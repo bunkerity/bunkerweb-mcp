@@ -113,9 +113,20 @@ def test_in_pins_match_locks() -> None:
             assert lock.get(canonicalize_name(req.name)) == versions, f"{source.name}: {req}"
 
 
-def _check_in_pins(requirements: list[str], source: Path) -> None:
+def test_dev_in_pins_nothing_the_runtime_lock_holds() -> None:
+    """Renovate bumps `requirements-dev.in` against the runtime lock; a shared pin cannot resolve."""
+    runtime = _parse_lock(RUNTIME_LOCK)
+    shared = [
+        req.name
+        for req in _parse_in(DEV_IN, follow=False)
+        if canonicalize_name(req.name) in runtime
+    ]
+    assert not shared, f"pin {shared} in {RUNTIME_IN.name}, not {DEV_IN.name}"
+
+
+def _check_in_pins(requirements: list[str], source: Path, follow: bool = False) -> None:
     assert requirements, "no pyproject requirements to check"
-    pins = _parse_in(source, follow=False)
+    pins = _parse_in(source, follow=follow)
     for text in requirements:
         req = Requirement(text)
         matches = [p for p in pins if canonicalize_name(p.name) == canonicalize_name(req.name)]
@@ -130,7 +141,8 @@ def _check_in_pins(requirements: list[str], source: Path) -> None:
 
 def test_in_pins_satisfy_pyproject() -> None:
     _check_in_pins(_pyproject()["dependencies"], RUNTIME_IN)
-    _check_in_pins(_pyproject()["optional-dependencies"]["dev"], DEV_IN)
+    # A dev extra that is also a runtime lock entry (asgiref) is pinned once, in requirements.in.
+    _check_in_pins(_pyproject()["optional-dependencies"]["dev"], DEV_IN, follow=True)
 
 
 def test_renovate_uv_constraint_matches_the_build_pin() -> None:
