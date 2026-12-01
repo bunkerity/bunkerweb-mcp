@@ -52,6 +52,14 @@
       "matchDepTypes": ["uses-with"],
       "matchDepNames": ["python"],
       "enabled": false
+    },
+    {
+      "description": "Keep the package smoke test on Ubuntu 24.04 because it installs the Noble package directly on the runner.",
+      "matchManagers": ["github-actions"],
+      "matchFileNames": [".github/workflows/ci.yml"],
+      "matchDepNames": ["ubuntu"],
+      "matchDepTypes": ["github-runner"],
+      "enabled": false
     }
   ]
 }
