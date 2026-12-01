@@ -1,0 +1,19 @@
+renovate.json
+  s_d04f7b9a458033::t_5231292cece386 55-62
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "8b41d893004c6992f091855fe48e36c47440e032",
+  "prompts": {},
+  "sessions": {
+    "s_d04f7b9a458033": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23136-6d08-73b3-b37e-82971d9ba4cb",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "TheophileDiot <tdiot@bunkerity.com>"
+    }
+  }
+}
