@@ -10,7 +10,7 @@
   },
   "constraints": {
     "python": "3.11",
-    "uv": "0.13.4"
+    "uv": "0.13.9"
   },
   "customManagers": [
     {
