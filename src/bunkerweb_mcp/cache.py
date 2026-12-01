@@ -20,11 +20,6 @@ CACHE_TTL = {
     "list_instances": 60,  # 1 minute
     "get_instance": 60,  # 1 minute
     "list_bans": 30,  # 30 seconds
-    "list_configs": 300,  # 5 minutes
-    "get_config": 300,  # 5 minutes
-    "list_plugins": 600,  # 10 minutes
-    "list_cache_files": 120,  # 2 minutes
-    "list_jobs": 120,  # 2 minutes
 }
 
 
