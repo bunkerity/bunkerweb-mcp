@@ -1,0 +1,29 @@
+requirements-dev.txt
+  s_e4e21da933338d::t_efb7cd4f6f7584 37
+requirements.txt
+  s_e4e21da933338d::t_efb7cd4f6f7584 28-30
+requirements.in
+  s_e4e21da933338d::t_d3a0b699f07c93 19-21
+AGENTS.md
+  s_e4e21da933338d::t_0b87aebbd78c34 152-159
+tests/test_locks.py
+  s_e4e21da933338d::t_459819f49bd8e6 116-126
+  s_e4e21da933338d::t_29a65f6d62cb6d 144-145
+  s_e4e21da933338d::t_2834a725146891 127,129
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "522e8f57d844447e5ee09c24590cdf9170914946",
+  "prompts": {},
+  "sessions": {
+    "s_e4e21da933338d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "8f14548f-6e8d-4755-b655-3cf491c38e7f",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "TheophileDiot <tdiot@bunkerity.com>"
+    }
+  }
+}
