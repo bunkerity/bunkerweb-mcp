@@ -1,8 +1,8 @@
-fastapi==0.165.0
-uvicorn[standard]==0.54.0
-httpx[http2]==0.28.1
+fastapi==0.165.1
+uvicorn[standard]==0.55.0
+httpx[http2]==0.29.0
 pydantic==2.14.4
-pydantic-settings==2.16.3
+pydantic-settings==2.16.4
 python-dotenv==1.2.4
 tenacity==9.2.1
 mcp==2.3.0
@@ -10,11 +10,11 @@ slowapi==0.1.10
 limits==5.8.0
 aiocache==0.12.3
 prometheus-client==0.26.0
-opentelemetry-api==1.45.2
-opentelemetry-sdk==1.45.2
-opentelemetry-instrumentation-fastapi==0.66b2
-opentelemetry-instrumentation-httpx==0.66b2
-opentelemetry-exporter-otlp-proto-grpc==1.45.2
+opentelemetry-api==1.46.1
+opentelemetry-sdk==1.46.1
+opentelemetry-instrumentation-fastapi==0.66b3
+opentelemetry-instrumentation-httpx==0.66b3
+opentelemetry-exporter-otlp-proto-grpc==1.46.1
 pyyaml==6.0.4
 # Transitive here (opentelemetry-instrumentation-asgi), and tests/asgi.py imports it: pinned in
 # this file so the runtime and dev locks always agree on one version.
