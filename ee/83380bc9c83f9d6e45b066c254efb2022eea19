@@ -1,0 +1,51 @@
+src/bunkerweb_mcp/config.py
+  s_0843fb9d13ba50::t_74304e1e1f6835 137-142,182,184
+src/bunkerweb_mcp/mcp_adapter.py
+  s_0843fb9d13ba50::t_74304e1e1f6835 9,35,206-209,228-229,238-241
+  s_8fc3c5396eeac7::t_82f6fa58055c36 242-243,324,327,333
+tests/test_skill_catalog.py
+  s_0843fb9d13ba50::t_64d642d59577e3 359
+  s_0a94ca87b00e04::t_289c760db4edc6 200,202,204,277-282,346
+  s_0843fb9d13ba50::t_b917985b7c4885 364-372
+  s_0843fb9d13ba50::t_e8782ec187fcde 5,10,187-199,201,203,205-276,283-345,347-358,360-363
+tests/test_mcp_adapter.py
+  s_0843fb9d13ba50::t_a81e531a428014 511-539
+tests/test_skills_wiring.py
+  s_0843fb9d13ba50::t_64d642d59577e3 237,273,279,285
+  s_0843fb9d13ba50::t_a81e531a428014 221-236,238-272,274-278,280-284,286
+src/bunkerweb_mcp/skill_catalog.py
+  s_0a94ca87b00e04::t_8bc9d05ca26789 188,194-195
+  s_0843fb9d13ba50::t_f6089900da76d9 1,8,10,14,72-73,75,77-113,115,126-130,133-135,139,149-161,170-187,189-193,196-202
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "ee83380bc9c83f9d6e45b066c254efb2022eea19",
+  "prompts": {},
+  "sessions": {
+    "s_0843fb9d13ba50": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e09d892a-eb7c-419d-8913-08edecc1748d",
+        "model": "claude-sonnet-5-6"
+      },
+      "human_author": "TheophileDiot <tdiot@bunkerity.com>"
+    },
+    "s_0a94ca87b00e04": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "ab6039a1-b3b5-4427-a3e6-1938ed7c5bd6",
+        "model": "claude-sonnet-5-6"
+      },
+      "human_author": "TheophileDiot <tdiot@bunkerity.com>"
+    },
+    "s_8fc3c5396eeac7": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "ea31ec8d-a752-4f1e-a5fd-9aa3df9b36ea",
+        "model": "claude-sonnet-5-6"
+      },
+      "human_author": "TheophileDiot <tdiot@bunkerity.com>"
+    }
+  }
+}
