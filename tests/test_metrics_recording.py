@@ -7,21 +7,27 @@ increments a metric itself: each reads a sample before a call and checks how far
 from __future__ import annotations
 
 import asyncio
+import json
+import re
 import subprocess
 import sys
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 import httpx
 import pytest
 import pytest_asyncio
+import yaml
 from asgi import WebSocketSession
 from fastapi import FastAPI
 from mcp import Client
 from prometheus_client import REGISTRY
+from prometheus_client.metrics import MetricWrapperBase
 
+from bunkerweb_mcp import metrics as server_metrics
 from bunkerweb_mcp.cache import CACHE_TTL, cache
 from bunkerweb_mcp.client import BunkerWebClient
 from bunkerweb_mcp.config import Settings, get_settings
@@ -433,3 +439,50 @@ async def test_search_upstream_failure(monkeypatch: pytest.MonkeyPatch) -> None:
     assert response.json()["result"]["num_results"] == 0
     assert tool.counts() == {"success": 1}
     assert search.all() == (0, 1, 1, 0)
+
+
+# --- Dashboards, alerts and docs ----------------------------------------------------------------
+
+SUFFIXES = {
+    "counter": ("_total",),
+    "gauge": ("",),
+    "histogram": ("_bucket", "_sum", "_count"),
+    "info": ("_info",),
+}
+
+
+def _exprs(node: Any) -> list[str]:
+    """Every ``expr`` value of a parsed rule file or dashboard."""
+    if isinstance(node, list):
+        return [expr for item in node for expr in _exprs(item)]
+    if not isinstance(node, dict):
+        return []
+    found = [node["expr"]] if "expr" in node else []
+    return found + _exprs(list(node.values()))
+
+
+async def test_dashboards_and_alerts_use_real_metrics() -> None:
+    root = Path(__file__).parents[1]
+    texts = {"docs/OBSERVABILITY.md": (root / "docs/OBSERVABILITY.md").read_text()}
+    dashboards = sorted(root.glob("deploy/grafana/dashboards/*.json"))
+    assert len(dashboards) == 2
+    for path in [root / "deploy/prometheus/alerts.yml", *dashboards]:
+        load = json.loads if path.suffix == ".json" else yaml.safe_load
+        exprs = _exprs(load(path.read_text()))
+        assert exprs, path
+        texts[path.name] = "\n".join(exprs)
+
+    real = {
+        family.name + suffix
+        for collector in vars(server_metrics).values()
+        if isinstance(collector, MetricWrapperBase)
+        for family in collector.describe()
+        for suffix in SUFFIXES[family.type]
+    }
+    unknown = {
+        (where, name)
+        for where, text in texts.items()
+        for name in re.findall(r"\b(?:mcp|bunkerweb_api)_[a-z_]+", text)
+        if name not in real
+    }
+    assert not unknown

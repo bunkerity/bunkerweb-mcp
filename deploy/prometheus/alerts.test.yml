@@ -1,0 +1,106 @@
+# Rule tests for alerts.yml. Command: docs/OBSERVABILITY.md, "Testing the Alert Rules".
+rule_files:
+  - alerts.yml
+
+evaluation_interval: 1m
+
+tests:
+  - name: a healthy API, then only 404s
+    interval: 1m
+    input_series:
+      # The 200 series stays present and flat: a vanished series would hide a wrong rule.
+      - series: 'bunkerweb_api_requests_total{endpoint="/services", method="GET", status="200"}'
+        values: "0+10x10 100x15"
+      - series: 'bunkerweb_api_requests_total{endpoint="/services", method="GET", status="404"}'
+        values: "_x10 10+10x14"
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: BunkerWebAPIUnreachable
+        exp_alerts: []
+
+  - name: no answer from the first request
+    interval: 1m
+    input_series:
+      - series: 'bunkerweb_api_requests_total{endpoint="/ping", method="GET", status="error"}'
+        values: "1+3x15"
+      - series: 'bunkerweb_api_errors_total{endpoint="/ping", error_type="connection"}'
+        values: "1+3x15"
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: BunkerWebAPIUnreachable
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: "BunkerWeb API is unreachable"
+              description: >-
+                More than 95% of requests to the BunkerWeb API get no answer or a server error
+
+  - name: a healthy API, then only errors
+    interval: 1m
+    input_series:
+      - series: 'bunkerweb_api_requests_total{endpoint="/ping", method="GET", status="200"}'
+        values: "0+10x10 100x15"
+      - series: 'bunkerweb_api_requests_total{endpoint="/ping", method="GET", status="error"}'
+        values: "_x10 10+10x14"
+      - series: 'bunkerweb_api_errors_total{endpoint="/ping", error_type="connection"}'
+        values: "_x10 10+10x14"
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: BunkerWebAPIUnreachable
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: "BunkerWeb API is unreachable"
+              description: >-
+                More than 95% of requests to the BunkerWeb API get no answer or a server error
+
+  - name: a hung API, with some attempts cancelled
+    interval: 1m
+    input_series:
+      - series: 'bunkerweb_api_requests_total{endpoint="/ping", method="GET", status="error"}'
+        values: "0+10x15"
+      - series: 'bunkerweb_api_requests_total{endpoint="/ping", method="GET", status="cancelled"}'
+        values: "0+5x15"
+      - series: 'bunkerweb_api_errors_total{endpoint="/ping", error_type="timeout"}'
+        values: "0+10x15"
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: BunkerWebAPIUnreachable
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: "BunkerWeb API is unreachable"
+              description: >-
+                More than 95% of requests to the BunkerWeb API get no answer or a server error
+
+  - name: no traffic, both cache series at zero
+    interval: 1m
+    input_series:
+      - series: 'mcp_cache_hits_total{cache_type="list_services"}'
+        values: "0x15"
+      - series: 'mcp_cache_misses_total{cache_type="list_services"}'
+        values: "0x15"
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: LowCacheHitRate
+        exp_alerts: []
+
+  - name: misses only
+    interval: 1m
+    input_series:
+      - series: 'mcp_cache_hits_total{cache_type="list_services"}'
+        values: "0x15"
+      - series: 'mcp_cache_misses_total{cache_type="list_services"}'
+        values: "0+10x15"
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: LowCacheHitRate
+        exp_alerts:
+          - exp_labels:
+              severity: info
+            exp_annotations:
+              summary: "Low cache hit rate (0%)"
+              description: "Cache hit rate is below 30%"

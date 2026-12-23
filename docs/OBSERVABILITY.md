@@ -26,7 +26,8 @@ The MCP BunkerWeb server implements comprehensive observability through:
 
 ### Exposed Metrics
 
-The server exposes Prometheus metrics at `GET /metrics`:
+The server exposes Prometheus metrics at `GET /metrics`. Metrics are per worker: with `WORKERS`
+above 1, each scrape answers for one worker only.
 
 #### Tool Metrics
 
@@ -37,6 +38,10 @@ mcp_tool_calls_total{tool_name="list_services", status="success"}
 # Tool execution duration histogram
 mcp_tool_duration_seconds_bucket{tool_name="list_services"}
 ```
+
+`status` is `success`, `validation_error` or `execution_error`. On `/mcp` and stdio, arguments the
+MCP SDK itself refuses (missing or of the wrong type) are not counted. Arguments that pass the SDK
+and fail in the server's own checks count one `validation_error`.
 
 #### BunkerWeb API Metrics
 
@@ -51,6 +56,12 @@ bunkerweb_api_errors_total{endpoint="/services", error_type="timeout"}
 bunkerweb_api_duration_seconds_bucket{endpoint="/services", method="GET"}
 ```
 
+Each attempt counts, retries included. `endpoint` is the first path segment. `status` is the HTTP
+code, `error` when no response came back, or `cancelled` when the call was cut, for example by the
+25 s `/ws` timeout. An API error is a timeout (`timeout`), another transport failure (`connection`)
+or an HTTP 5xx answer (`http_5xx`). A 4xx answer, such as a 404 for a missing service, is not an
+API error. A cancelled attempt is not an API error either.
+
 #### Connection Metrics
 
 ```promql
@@ -62,23 +73,10 @@ mcp_active_websockets
 
 ```promql
 # Cache hits by cache type
-mcp_cache_hits_total{cache_type="semantic_search"}
+mcp_cache_hits_total{cache_type="list_services"}
 
 # Cache misses by cache type
-mcp_cache_misses_total{cache_type="semantic_search"}
-
-# Current cache size in bytes
-mcp_cache_size_bytes{cache_type="semantic_search"}
-```
-
-#### Resource Metrics
-
-```promql
-# Resource calls by URI and status
-mcp_resource_calls_total{resource_uri="config://global", status="success"}
-
-# Resource call duration
-mcp_resource_duration_seconds_bucket{resource_uri="config://global"}
+mcp_cache_misses_total{cache_type="list_services"}
 ```
 
 #### Search Metrics
@@ -302,7 +300,19 @@ Alert rules are defined in `deploy/prometheus/alerts.yml`.
 - **NoActiveWebSockets** - No active connections for 30 minutes
 - **LowCacheHitRate** - Cache hit rate below 30%
 - **MCPServerDown** - Server unreachable
-- **BunkerWebAPIUnreachable** - All API requests failing
+- **BunkerWebAPIUnreachable** - More than 95% of requests to the BunkerWeb API get no answer or a
+  server error. Cancelled attempts are left out. If every attempt is cancelled, the alert has no
+  data and stays silent, and `HighToolErrorRate` covers that case for tool calls.
+
+### Testing the Alert Rules
+
+The rule tests are in `deploy/prometheus/alerts.test.yml`. Run them with `promtool`, from the
+repository root:
+
+```bash
+docker run --rm --memory 256m --network none --entrypoint promtool \
+  -v "$PWD/deploy/prometheus:/rules:ro" prom/prometheus:latest test rules /rules/alerts.test.yml
+```
 
 ### Configuring Alertmanager (Optional)
 

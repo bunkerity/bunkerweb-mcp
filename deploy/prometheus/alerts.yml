@@ -83,12 +83,14 @@ groups:
       # BunkerWeb API unreachable
       - alert: BunkerWebAPIUnreachable
         expr: |
-          sum(rate(bunkerweb_api_requests_total{status="200"}[5m])) == 0
-          and
-          sum(rate(bunkerweb_api_requests_total[5m])) > 0
+          (
+            sum(rate(bunkerweb_api_errors_total[5m]))
+            /
+            sum(rate(bunkerweb_api_requests_total{status!="cancelled"}[5m]))
+          ) > 0.95
         for: 5m
         labels:
           severity: critical
         annotations:
           summary: "BunkerWeb API is unreachable"
-          description: "All requests to BunkerWeb API are failing"
+          description: "More than 95% of requests to the BunkerWeb API get no answer or a server error"
