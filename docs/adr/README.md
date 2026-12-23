@@ -31,6 +31,7 @@ An Architecture Decision Record (ADR) is a document that captures an important a
 | [0008](0008-standalone-linux-packages.md) | Standalone Linux Packages, PyPI and the MCP Registry | Accepted | 2026-11-27 |
 | [0009](0009-fail-closed-http-auth.md) | Fail-Closed HTTP Authentication | Accepted | 2026-11-27 |
 | [0010](0010-skills-extension-before-the-sdk-release.md) | Skills Extension Before the SDK Release | Accepted | 2026-11-27 |
+| [0011](0011-operator-runbooks-as-skills.md) | Operator Runbooks as Skills | Accepted | 2026-12-23 |
 
 ## ADR Creation Process
 

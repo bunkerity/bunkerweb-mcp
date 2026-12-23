@@ -105,6 +105,20 @@ if your chart release has that value; the chart's changelog says which release a
 comments on the chart's `mcp` ingress and route values still say the server has no built-in `/mcp`
 authentication. That text predates the token check.
 
+## Operator runbooks
+
+`MCP_SKILLS_PATH` serves your own files to the AI as skills (see
+[Your own runbooks](../README.md#your-own-runbooks)).
+
+- Runbooks are sent to the AI as they are. `BUNKERWEB_REDACT_SECRETS` does not cover them, so they
+  must not hold secrets.
+- Anyone who can call `/mcp/` can read them. With no token configured, that is anyone who can reach
+  the port.
+- Whoever can write to the folder can instruct the AI. Mount it read-only.
+
+A link in the folder is followed only when it stays inside the folder. A link that leaves it stops
+the start, so a runbook cannot expose another file that the server can read.
+
 ## DNS Rebinding Protection
 
 The MCP server includes built-in protection against DNS rebinding attacks. This security feature validates incoming request headers to ensure they come from trusted sources.
@@ -482,6 +496,8 @@ the server fail at startup.
 
 ### Known limitations
 
+- Operator runbooks (`MCP_SKILLS_PATH`) are served as they are and are **not** redacted. See
+  [Operator runbooks](#operator-runbooks).
 - Custom configuration snippets (`get_config`, and `list_configs` with `with_data=true`) are
   free-form nginx or ModSecurity text and are **not** redacted. Do not store secrets in them.
 - Log lines returned by `read_log` are free text and are **not** redacted. A line can contain

@@ -6,6 +6,20 @@ Date: 2026-11-27
 
 Accepted
 
+## Outcome (2026-12-23)
+
+The swap is done, with `mcp` 2.4.1. The SDK ships the extension as `mcp.extensions.skills`, not
+`mcp.server.skills`. `skills_extension.py` is deleted and `mcp_adapter.py` passes the SDK's `Skills`
+handlers that answer from `skill_catalog`. The tripwire test stayed silent because it looked for the
+module name `mcp.server.skills`, which the release does not have. Both tripwire tests are removed;
+the wire tests in `tests/test_skills_extension.py` guard SDK bumps now.
+
+Two behaviours differ from the text below: the extension is now advertised on 2025-11-25 and older
+too, and the cache scope is `private`, because the list can hold an operator's runbooks
+([ADR 0011](0011-operator-runbooks-as-skills.md)). `resources/directory/read` stays off.
+
+The rest of this record is kept as written.
+
 ## Context
 
 The server already serves its 13 vendored skills (`skill_catalog.py`) as `skill://bunkerweb/...`

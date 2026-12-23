@@ -31,8 +31,8 @@ Application code uses a `src/` layout under `src/bunkerweb_mcp/`:
   the registry (`registry.py`, where `TOOL_DESCRIPTIONS` and `TOOL_EFFECTS` list every tool) and
   the list-tool pages (`paging.py`).
 - `config.py` holds the `Settings` class; `.env.example` documents each variable.
-- `skills_extension.py` serves the skills extension (`skills/list`, `skills/get`).
-- `search_client.py`, `skill_catalog.py`, `prompt_catalog.py`, `cache.py`, `rate_limiter.py`,
+- `skill_catalog.py` reads and checks the bundled skills and the operator's runbooks.
+- `search_client.py`, `prompt_catalog.py`, `cache.py`, `rate_limiter.py`,
   `metrics.py` and `tracing.py` support the above.
 - `data/tool_prompts.json` holds the per-tool prompts; `data/skills/` holds the vendored skills.
 
@@ -64,11 +64,14 @@ are in `deploy/` and the root Compose files; n8n examples are in `n8n-workflows/
 - **Resources**: `config://global`, `logs://jobs`, `bans://active`, `instances://status`
   (JSON), and `skill://bunkerweb/<skill>/<path>` for the vendored skills when
   `MCP_ENABLE_SKILLS=true`.
-- **Skills extension**: with the same switch, `MCPServer(extensions=[BunkerWebSkills(skills)])`
-  advertises `io.modelcontextprotocol/skills` and answers `skills/list` and `skills/get` on
-  protocol 2026-07-28 and later (ADR 0010). It serves the same files as the resources and owns no
-  file reading or hashing: digests come from `skill_catalog`. Two tripwire tests fail when the SDK
-  ships `mcp.server.skills` or changes the `Extension` API; then delete `skills_extension.py`.
+- **Skills extension**: with the same switch, `mcp_adapter.py` passes the SDK's
+  `mcp.extensions.skills` `Skills(list_skills=..., get_skill=...)` to `MCPServer`, which advertises
+  `io.modelcontextprotocol/skills` on every protocol version (ADR 0010). It serves the same files as
+  the resources and owns no file reading or hashing: digests come from `skill_catalog`. The wire
+  tests in `tests/test_skills_extension.py` guard SDK bumps.
+- **Operator runbooks**: `MCP_SKILLS_PATH` adds a folder of operator skills, served as
+  `skill://<name>/` next to the bundled ones, unredacted, read once at startup. A bad folder or a
+  bundled name stops the start; `MCP_ENABLE_SKILLS=false` turns them off (ADR 0011).
 - **Prompts**: one per tool that has text in `data/tool_prompts.json`; override the file with
   `BUNKERWEB_PROMPT_CATALOG`.
 - **Search**: `search_bunkerweb_docs` calls an external search service at `SEARCH_API_URL`
@@ -76,6 +79,11 @@ are in `deploy/` and the root Compose files; n8n examples are in `n8n-workflows/
 
 New tool: add the handler and `Params` model under `tools/`, register it in `registry.py`
 (entry in `_registry` and in `TOOL_DESCRIPTIONS`), and cover it in `tests/`.
+
+Metrics: a call that reaches a handler is counted only by `count_tool_calls` (`metrics.py`), which
+wraps every registry handler and the search tool. The places that refuse arguments before the
+handler (`Tools.get_tool`, `tool_callable` in `mcp_adapter.py`, and the SDK tool branch of `/rpc`
+in `main.py`) count one `validation_error` each. Add no other tool counter.
 
 ## Authentication & Configuration
 
@@ -112,7 +120,7 @@ credential. With writes enabled, several tools change or delete BunkerWeb state
 adding tools or changing authentication. `anthropic/requiresUserInteraction` on eight write tools
 is a hint to the client, not a server control.
 
-`BUNKERWEB_REDACT_SECRETS` masks by setting name in registry tool results and withholds upstream error details; logs, custom config text and docs search are outside it (`docs/security.md`, "Secret Redaction"). Build any API path from `client._segment`, never a raw f-string.
+`BUNKERWEB_REDACT_SECRETS` masks by setting name in registry tool results and withholds upstream error details; logs, custom config text, operator runbooks and docs search are outside it (`docs/security.md`, "Secret Redaction"). Build any API path from `client._segment`, never a raw f-string.
 
 ## Build, Test, and Development Commands
 
@@ -172,11 +180,11 @@ so one PR bumps the two pins and the lock together. A PR that touches `requireme
 show only pin and hash changes, never a changed header or a dropped `pip` or `setuptools` pin. CI (`tests/test_locks.py` on 3.11–3.14, plus the arm64 image build) is
 the backstop.
 
-`mcp` is the one package that `pyproject.toml` pins exactly (`mcp==2.3.0`), and Renovate does not
+`mcp` is the one package that `pyproject.toml` pins exactly (`mcp==2.4.1`), and Renovate does not
 manage that file, so `renovate.json` keeps `mcp` out of the weekly `python` group and holds its PR
 until someone approves it on the Renovate dashboard. When a maintainer approves an `mcp` PR, they
-bump `mcp==` in `pyproject.toml` on that branch, fix whatever the two SDK tripwire tests report,
-and merge it only once `tests/test_locks.py` passes.
+bump `mcp==` in `pyproject.toml` on that branch, fix whatever the wire tests in
+`tests/test_skills_extension.py` report, and merge it only once `tests/test_locks.py` passes.
 
 ## Coding Style & Naming Conventions
 

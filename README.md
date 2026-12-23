@@ -65,6 +65,49 @@ The server holds no BunkerWeb state. It turns each tool call into a request to t
   </tr>
 </table>
 
+## Upgrading to 0.9.0
+
+You do not need to change any setting, tool name or tool parameter. New in this release:
+[your own runbooks](#your-own-runbooks). Check these changes before you upgrade.
+
+**HTTP checks**
+
+- A repeated `Host` or `Origin` header, or a port that is not valid, is refused on every endpoint
+  that checks these headers. Fix any proxy that adds a second header.
+- The `Host` and `Origin` checks ignore letter case.
+- `GET /mcp/` answers `405` instead of holding a stream open. `DELETE /mcp/` still answers `405`,
+  with a shorter message. Both now send `Allow: POST`.
+
+**Protocol**
+
+- On protocol 2025-11-25 and older, `initialize` now advertises the
+  [skills extension](#skills-extension).
+- On 2026-07-28, errors from a request handler use HTTP `200` instead of `400`, with the same body.
+- An unknown prompt returns `-32602` (it was `0` or `-32603`).
+- On 2026-07-28, very deeply nested JSON returns `-32700`.
+- On 2025-11-25, malformed JSON answers a plain `Parse error`, without the detail from the parser.
+- `/rpc` answers `400` when `search_bunkerweb_docs` gets a missing or unknown argument.
+- `skills/get` with a malformed address keeps its error code and has a different message.
+- The cache hint of `skills/list` and `skills/get` is now `private`.
+
+**Output**
+
+- Tool results are compact JSON.
+- Input schemas no longer carry generated titles for tools and their arguments. Nested object types
+  keep their names.
+- On `/mcp/` and stdio, argument errors no longer repeat the value you sent. `/rpc` and `/ws` still
+  repeat it.
+
+**Monitoring**
+
+- The tool, API, cache and search metrics now hold real data, so alerts that never fired can fire.
+  The most likely are `LowCacheHitRate` (info), when reads are rarely repeated, and
+  `HighToolErrorRate` (warning).
+- `BunkerWebAPIUnreachable` has a new rule. Copy the updated
+  [alerts.yml](deploy/prometheus/alerts.yml).
+- `mcp_cache_size_bytes`, `mcp_resource_calls_total` and `mcp_resource_duration_seconds` are
+  removed. They were always empty.
+
 ## Upgrading to 0.8.0
 
 > [!WARNING]
@@ -288,6 +331,7 @@ The [MCP adapter](src/bunkerweb_mcp/mcp_adapter.py) also exposes read-only resou
 | `bans://active` | Active IP bans. |
 | `instances://status` | Registered instances and their status. |
 | `skill://bunkerweb/<skill>/<path>` | Bundled Agent Skills and reference files as text; see [Agent Skills](#agent-skills). |
+| `skill://<skill>/<path>` | Your own runbooks, when `MCP_SKILLS_PATH` is set; see [Your own runbooks](#your-own-runbooks). |
 
 The first four resources return JSON. Skill resources register when `MCP_ENABLE_SKILLS=true`.
 
@@ -309,7 +353,44 @@ to the other 12 skills on GitHub and to its bundled `references/` files.
 Read bundled files at `skill://bunkerweb/<skill>/<path>`, for example
 `skill://bunkerweb/bunkerweb/references/docker.md`. Files are served verbatim,
 with `text/markdown` for `.md` files. Set `MCP_ENABLE_SKILLS=false` to omit skill
-resources and the skills sentence from the server instructions.
+resources and the skills sentences from the server instructions.
+
+### Your own runbooks
+
+The server can serve your own runbooks to the AI next to the bundled skills. Make one folder with
+one sub-folder per runbook, and put a `SKILL.md` in each:
+
+```text
+/srv/bunkerweb-mcp/skills/
+└── acme-unban/
+    └── SKILL.md      ->  skill://acme-unban/SKILL.md
+```
+
+`SKILL.md` starts with its name and a description. The name must be the folder name: lowercase
+letters, digits and hyphens, 64 characters at most. The description has 1,024 characters at most.
+
+```markdown
+---
+name: acme-unban
+description: Use when an Acme client says they are banned. Checks and lifts the ban.
+---
+
+1. Ask for the client IP.
+2. Check `list_bans` before you unban it.
+```
+
+Set `MCP_SKILLS_PATH=/srv/bunkerweb-mcp/skills` and restart the server. This works over HTTP and
+stdio. [Docker, Kubernetes and Linux package steps](docs/integrations.md#your-own-runbooks) are in
+the integrations guide.
+
+- The folder is read once, at startup. Restart the server after you change a runbook.
+- Names that start with a dot are ignored, and so are plain files next to the runbook folders.
+- A runbook cannot use the name of a bundled skill.
+- A broken folder stops the start, and the message names the problem. See
+  [ADR 0011](docs/adr/0011-operator-runbooks-as-skills.md) for every case.
+- Runbooks are sent to the AI as they are. Keep secrets out of them and read
+  [the security notes](docs/security.md#operator-runbooks).
+- `MCP_ENABLE_SKILLS=false` turns runbooks off too.
 
 ### Skills extension
 
@@ -317,15 +398,13 @@ The server also advertises the MCP skills extension, `io.modelcontextprotocol/sk
 with two methods: `skills/list` returns each skill's `uri`, `frontmatter` and files (`uri`,
 `digest`, `size`), and `skills/get` returns one entry by its `SKILL.md` URI. Digests and sizes are
 those of the bytes `resources/read` returns. It serves the same files as the `skill://` resources,
-and shares the `MCP_ENABLE_SKILLS` switch. On `/mcp/` it needs the same `Authorization: Bearer`
+your runbooks included, and shares the `MCP_ENABLE_SKILLS` switch. On `/mcp/` it needs the same `Authorization: Bearer`
 header as every other call.
 
-Claude Code loads skills through these two methods, not through plain resources. It needs a host
-that speaks protocol 2026-07-28 to the server (`server/discover`), calls `skills/list` and
-`skills/get`, and reads the files with `resources/read`; 2.1.332 is the version this was built
-against. Native discovery in Claude Code has not been run against this server: the wire was
-tested with the SDK client and raw HTTP. A client on an older protocol version sees no extension
-but still reads the `skill://` resources. See
+Claude Code loads skills through these two methods, not through plain resources; 2.1.332 is the
+version this was built against. Native discovery in Claude Code has not been run against this
+server: the wire was tested with the SDK client and raw HTTP. The extension is advertised on every
+protocol version, 2025-11-25 and older included. See
 [ADR 0010](docs/adr/0010-skills-extension-before-the-sdk-release.md).
 
 Skills come from [bunkerity/bunkerweb-skills](https://github.com/bunkerity/bunkerweb-skills), pinned by [SKILLS_REF](SKILLS_REF).
@@ -360,7 +439,8 @@ environment variables can override them. `unset` denotes an absent value or an e
 | `MCP_ENABLE_DNS_REBINDING_PROTECTION` | `true` | Enable DNS rebinding protection for MCP endpoints (recommended for production). |
 | `MCP_ALLOWED_HOSTS` | `localhost,127.0.0.1` | Comma-separated MCP Host allowlist. Include the port variants clients send. |
 | `MCP_ALLOWED_ORIGINS` | `unset` | Comma-separated MCP Origin allowlist for browser clients. |
-| `MCP_ENABLE_SKILLS` | `true` | Serve bundled Agent Skills as `skill://bunkerweb/` resources and through the skills extension. Set `false` to omit both. |
+| `MCP_ENABLE_SKILLS` | `true` | Serve bundled Agent Skills as `skill://bunkerweb/` resources and through the skills extension. Set `false` to omit both, and your runbooks. |
+| `MCP_SKILLS_PATH` | `unset` | Folder of your own runbooks, one sub-folder per skill with a `SKILL.md`. Served unredacted as `skill://<name>/`. Read once at startup. See [Your own runbooks](#your-own-runbooks). |
 | `MCP_READ_ONLY` | `false` | Register only read-only tools; write tools are not available on any transport. |
 | `RATE_LIMIT_ENABLED` | `false` | Enable rate limiting on endpoints. |
 | `RATE_LIMIT_TOOLS` | `30/minute` | Requests to `/tools` per client IP, when rate limiting is enabled. |

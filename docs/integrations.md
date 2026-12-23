@@ -11,6 +11,7 @@ credentials.
 | [Docker](#docker) | BunkerWeb runs with Docker Compose. |
 | [Docker autoconf](#docker-autoconf) | BunkerWeb runs with Docker Compose and the autoconf controller. |
 | [Kubernetes](#kubernetes) | BunkerWeb runs from the `bunkerweb-helm` chart. |
+| [Your own runbooks](#your-own-runbooks) | The AI must follow your procedures. |
 | [Connect a client](#connect-a-client) | The server runs; point Claude Code, Claude Desktop, Cursor or VS Code at it. |
 
 > [!NOTE]
@@ -222,7 +223,7 @@ Add the server to the Compose file that runs BunkerWeb. This service uses the pu
 ```yaml
 services:
   bw-mcp:
-    image: bunkerity/bunkerweb-mcp:0.8.0
+    image: bunkerity/bunkerweb-mcp:0.9.0
     container_name: bw-mcp
     environment:
       BUNKERWEB_BASE_URL: "http://bw-api:8888"
@@ -309,18 +310,19 @@ Settings read from the chart's `mcp:` values and templates:
 | Need | Value |
 | --- | --- |
 | Turn the server on | `mcp.enabled: true` |
-| Pin the image | `mcp.tag`. Set it in every install; the chart's default tag is older than 0.8.0. |
+| Pin the image | `mcp.tag`. Set it in every install; chart 1.6.1 defaults to `0.8.0`. |
 | Credentials | `mcp.secrets.existingSecret`, a Secret with keys `api-token`, or `admin-username` and `admin-password`, and `websocket-token`. All keys are optional for Kubernetes, so a missing `websocket-token` crashes a 0.8.0 pod on start. |
 | Allowed hosts | `mcp.config.allowedHosts` (becomes `MCP_ALLOWED_HOSTS`) and `mcp.config.enableDnsRebindingProtection` |
 | Allowed origins | `mcp.config.allowedOrigins` |
 | Routes | `mcp.ingress` or `mcp.httpRoutes`, both off by default |
+| Extra settings and files | `mcp.extraEnvs`, `mcp.volumes` and `mcp.volumeMounts` (chart 1.5.0 or later) |
 
 Example values:
 
 ```yaml
 mcp:
   enabled: true
-  tag: "0.8.0"
+  tag: "0.9.0"
   secrets:
     existingSecret: mcp-creds
   config:
@@ -328,7 +330,7 @@ mcp:
     allowedHosts: "mcp.example.com,mcp-bunkerweb,mcp-bunkerweb:8080"
 ```
 
-`helm template` renders this with the image `docker.io/bunkerity/bunkerweb-mcp:0.8.0`, the four
+`helm template` renders this with the image `docker.io/bunkerity/bunkerweb-mcp:0.9.0`, the four
 `secretKeyRef` entries on `mcp-creds`, and `MCP_ALLOWED_HOSTS` and
 `MCP_ENABLE_DNS_REBINDING_PROTECTION` in the ConfigMap. The Secret itself is yours:
 
@@ -345,19 +347,16 @@ Points to know:
 - **Allowed hosts.** The chart sets protection to `"false"` by default. With it on, the default host
   list holds the Service names without a port. A client that connects through the Service sends
   `Host: <name>:8080`, so add the port variants as above or the answer is `421`.
-- **Set `websocket-token` in the Secret, not `mcp.secrets.websocketToken`.** With the stock chart, the
-  inline `websocketToken` value alone creates a Secret that the pod never imports (the unreleased
-  chart change below imports it).
+- **Set `websocket-token` in your Secret**, so the token stays out of the values file. With chart
+  1.5.0 or later, the inline `mcp.secrets.websocketToken` value also reaches the pod, and the chart
+  generates a token when you give neither a token nor `existingSecret`.
 - **External routes.** Keep an Ingress or HTTPRoute behind an access restriction (the chart's
   whitelist annotations) even with the token set, and add a NetworkPolicy. The server has no
   per-client roles.
-- **Not available on the stock chart:** `MCP_READ_ONLY` and the log tools. The chart exposes no extra
-  environment variables or volumes, so it cannot set `MCP_READ_ONLY` or mount the BunkerWeb logs.
 
 ### Read-only mode and logs
 
-These need `mcp.extraEnvs`, `mcp.volumes` and `mcp.volumeMounts`, added by a change to
-`bunkerweb-helm` that is **not released yet**. Once a chart release carries it:
+These need chart 1.5.0 or later:
 
 ```yaml
 mcp:
@@ -376,10 +375,85 @@ mcp:
       readOnly: true
 ```
 
-`helm template` on the change's branch renders the volume, the `readOnly: true` mount, both
-variables and the `websocket-token` reference together. The minimum chart version is the release
-that includes the change; it is not known yet, so check the chart's CHANGELOG. The claim must hold
-the logs BunkerWeb writes; how they reach it is up to your cluster.
+The claim must hold the logs BunkerWeb writes; how they reach it is up to your cluster.
+
+## Your own runbooks
+
+`MCP_SKILLS_PATH` (0.9.0 and later) names a folder with one sub-folder per runbook, each with a
+`SKILL.md`. The format and the rules are in [Your own runbooks](../README.md#your-own-runbooks) in
+the README. Read the [security notes](security.md#operator-runbooks) first: runbooks are not
+redacted, and whoever can write to the folder can instruct the AI.
+
+The server reads the folder once, at startup. Restart it after every change.
+
+### Runbooks with Docker
+
+Keep the folder next to your Compose file, for example `./runbooks/acme-unban/SKILL.md`. Add to the
+`bw-mcp` service of [Docker](#docker), with the image at 0.9.0 or later:
+
+```yaml
+    environment:
+      MCP_SKILLS_PATH: "/srv/bunkerweb-mcp/skills"
+    volumes:
+      - ./runbooks:/srv/bunkerweb-mcp/skills:ro
+```
+
+Keep the lines that the service already has under `environment` and `volumes`. Then run
+`docker compose up -d bw-mcp`. After a change to a runbook, run `docker compose restart bw-mcp`.
+
+### Runbooks on Kubernetes
+
+This needs chart 1.5.0 or later and `mcp.tag` 0.9.0 or later. Use one ConfigMap per runbook, with
+flat files only (`SKILL.md` and other files next to it):
+
+```bash
+kubectl create configmap runbook-acme-unban --from-file=runbooks/acme-unban/
+```
+
+Create it in the namespace of the release. Then mount each ConfigMap as one folder. The last part of
+`mountPath` must be the name in `SKILL.md`:
+
+```yaml
+mcp:
+  tag: "0.9.0"
+  extraEnvs:
+    - name: MCP_SKILLS_PATH
+      value: /srv/bunkerweb-mcp/skills
+  volumes:
+    - name: runbook-acme-unban
+      configMap:
+        name: runbook-acme-unban
+  volumeMounts:
+    - name: runbook-acme-unban
+      mountPath: /srv/bunkerweb-mcp/skills/acme-unban
+      readOnly: true
+```
+
+If you also mount the logs, put both in the same `extraEnvs`, `volumes` and `volumeMounts` lists.
+
+In this layout, with one ConfigMap per runbook, do not put sub-folders in the ConfigMap. An `items`
+path such as `references/a.md` makes Kubernetes create `references` as a linked folder, and the
+server refuses to start.
+
+After you change a ConfigMap, restart the pod: `kubectl rollout restart deployment/mcp-<fullname>`,
+where `<fullname>` is the chart's full release name. A ConfigMap that changes while the server
+starts can fail the start, or load some runbooks from the old version and some from the new one.
+A new restart fixes this.
+
+### Runbooks with a Linux package
+
+The service cannot read `/home` (`ProtectHome=yes`), so use a path such as
+`/srv/bunkerweb-mcp/skills`. Do not use `/etc/bunkerweb-mcp`: a package purge can remove it. The
+`bunkerweb-mcp` user must be able to read every file.
+
+```bash
+sudo install -d -m 0755 /srv/bunkerweb-mcp /srv/bunkerweb-mcp/skills /srv/bunkerweb-mcp/skills/acme-unban
+sudo install -m 0644 runbooks/acme-unban/SKILL.md /srv/bunkerweb-mcp/skills/acme-unban/
+```
+
+Add `MCP_SKILLS_PATH=/srv/bunkerweb-mcp/skills` to `/etc/bunkerweb-mcp/mcp.env`, then run
+`sudo systemctl restart bunkerweb-mcp`. If the service does not start, read
+`journalctl -u bunkerweb-mcp`: the message starts with `MCP_SKILLS_PATH` and names the problem.
 
 ## Connect a client
 
