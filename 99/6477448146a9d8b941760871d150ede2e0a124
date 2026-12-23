@@ -1,0 +1,23 @@
+tests/test_check_registry.py
+  s_b936723e781d60::t_bcd98e078c5d36 387-389,391
+server.json
+  s_b936723e781d60::t_9e7488d1c9e24e 6,17,37
+src/bunkerweb_mcp/__init__.py
+  s_b936723e781d60::t_9e7488d1c9e24e 7
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "996477448146a9d8b941760871d150ede2e0a124",
+  "prompts": {},
+  "sessions": {
+    "s_b936723e781d60": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "335f6d7e-18ee-45b2-b148-e04c6c536d5c",
+        "model": "claude-sonnet-5-6"
+      },
+      "human_author": "TheophileDiot <tdiot@bunkerity.com>"
+    }
+  }
+}
