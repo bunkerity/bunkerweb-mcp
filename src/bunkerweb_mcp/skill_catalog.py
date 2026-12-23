@@ -1,14 +1,17 @@
-"""Catalog of the bundled BunkerWeb skills, served as MCP resources."""
+"""Catalog of the bundled BunkerWeb skills and the operator's own, served as MCP resources."""
 
 from __future__ import annotations
 
 import hashlib
 import json
 import mimetypes
+import os
 import re
+from collections.abc import Collection, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 import yaml  # type: ignore[import-untyped]
 
@@ -66,19 +69,52 @@ def _frontmatter(skill: str, text: str) -> dict[str, Any]:
     return data
 
 
-def _read_files(skill: str, skill_dir: Path) -> tuple[SkillFile, ...]:
+def _tree(skill: str, skill_dir: Path) -> Iterator[tuple[str, Path]]:
+    """Yield ``(relative name, path)`` for each file of a bundled skill; refuse any symlink."""
+    for path in sorted(skill_dir.rglob("*")):
+        rel = path.relative_to(skill_dir).as_posix()
+        if path.is_symlink():
+            raise ValueError(f"{skill}: {rel} is a symlink")
+        if not path.is_dir():
+            yield rel, path
+
+
+def _raise(exc: OSError) -> None:
+    raise exc
+
+
+def _confined_tree(skill: str, skill_dir: Path, confine: Path) -> Iterator[tuple[str, Path]]:
+    """Yield ``(relative name, resolved path)`` for each file of an operator skill.
+
+    Dot names are skipped. A link must resolve inside ``confine``; a linked folder is refused.
+    """
+    # os.walk, not rglob: rglob skips a folder it cannot read instead of failing.
+    for top, dirs, names in os.walk(skill_dir, onerror=_raise):
+        dirs[:] = sorted(d for d in dirs if not d.startswith("."))
+        for name in dirs + sorted(n for n in names if not n.startswith(".")):
+            path = Path(top, name)
+            rel = path.relative_to(skill_dir).as_posix()
+            # realpath, not resolve(): before 3.13 resolve() raises RuntimeError on a link loop.
+            real = Path(os.path.realpath(path))
+            if not real.is_relative_to(confine):
+                raise ValueError(f"{skill}: {rel} leaves the folder")
+            if not real.is_dir():
+                yield rel, real
+            elif path.is_symlink():
+                raise ValueError(f"{skill}: {rel} is a linked folder")
+
+
+def _read_files(
+    skill: str, skill_dir: Path, *, base_uri: str, confine: Path | None = None
+) -> tuple[SkillFile, ...]:
     files: list[SkillFile] = []
     total = 0
-    for path in sorted(skill_dir.rglob("*")):
-        if path.is_symlink():
-            raise ValueError(f"{skill}: {path.relative_to(skill_dir)} is a symlink")
-        if path.is_dir():
-            continue
+    tree = _tree(skill, skill_dir) if confine is None else _confined_tree(skill, skill_dir, confine)
+    for rel, path in tree:
         if not path.is_file():
-            raise ValueError(f"{skill}: {path.relative_to(skill_dir)} is not a regular file")
+            raise ValueError(f"{skill}: {rel} is not a regular file")
         if len(files) >= MAX_FILES:
             raise ValueError(f"{skill}: more than {MAX_FILES} files")
-        rel = path.relative_to(skill_dir).as_posix()
         raw = path.read_bytes()
         total += len(raw)
         if total > MAX_BYTES:
@@ -87,13 +123,20 @@ def _read_files(skill: str, skill_dir: Path) -> tuple[SkillFile, ...]:
             text = raw.decode("utf-8")
         except UnicodeDecodeError as exc:
             raise ValueError(f"{skill}: {rel} is not valid UTF-8") from exc
+        # The SDK refuses a raw "#" or "?" in an address; bundled names need no encoding.
+        try:
+            encoded = quote(rel, safe="/")
+        except UnicodeEncodeError as exc:
+            raise ValueError(f"{skill}: file name {rel!r} is not valid UTF-8") from exc
         # ponytail: UTF-8 text only; add blob resources when a skill ships a binary file
         mime = (
-            "text/markdown" if rel.endswith(".md") else mimetypes.guess_type(rel)[0] or "text/plain"
+            "text/markdown"
+            if rel.endswith(".md")
+            else mimetypes.guess_type(encoded)[0] or "text/plain"
         )
         files.append(
             SkillFile(
-                uri=f"{SKILL_URI_PREFIX}/{skill}/{rel}",
+                uri=f"{base_uri}/{encoded}",
                 text=text,
                 digest="sha256:" + hashlib.sha256(raw).hexdigest(),
                 size=len(raw),
@@ -101,6 +144,19 @@ def _read_files(skill: str, skill_dir: Path) -> tuple[SkillFile, ...]:
             )
         )
     return tuple(sorted(files, key=lambda f: f.uri))
+
+
+def _entry(skill: str, skill_dir: Path, base_uri: str, confine: Path | None = None) -> SkillEntry:
+    files = _read_files(skill, skill_dir, base_uri=base_uri, confine=confine)
+    skill_md = next((f for f in files if f.uri == f"{base_uri}/SKILL.md"), None)
+    if skill_md is None:
+        raise ValueError(f"{skill}: no SKILL.md")
+    return SkillEntry(
+        name=skill,
+        uri=skill_md.uri,
+        frontmatter=_frontmatter(skill, skill_md.text),
+        files=files,
+    )
 
 
 def load_skills(root: Path = SKILLS_DIR) -> tuple[SkillEntry, ...]:
@@ -111,17 +167,37 @@ def load_skills(root: Path = SKILLS_DIR) -> tuple[SkillEntry, ...]:
         skill = skill_dir.name
         if skill_dir.is_symlink():
             raise ValueError(f"{skill}: skill dir is a symlink")
-        files = _read_files(skill, skill_dir)
-        root_uri = f"{SKILL_URI_PREFIX}/{skill}/SKILL.md"
-        skill_md = next((f for f in files if f.uri == root_uri), None)
-        if skill_md is None:
-            raise ValueError(f"{skill}: no SKILL.md")
-        entries.append(
-            SkillEntry(
-                name=skill,
-                uri=skill_md.uri,
-                frontmatter=_frontmatter(skill, skill_md.text),
-                files=files,
-            )
-        )
+        entries.append(_entry(skill, skill_dir, f"{SKILL_URI_PREFIX}/{skill}"))
+    return tuple(entries)
+
+
+def load_operator_skills(root: Path, reserved: Collection[str] = ()) -> tuple[SkillEntry, ...]:
+    """Load the skills an operator keeps under ``root``, served as ``skill://<name>/``.
+
+    Dot names and plain files beside the skill folders are ignored. Links are accepted while
+    they resolve inside ``root``, as in a Kubernetes ConfigMap mount.
+
+    Raises:
+        ValueError: If a skill is invalid, leaves ``root`` or uses a ``reserved`` name.
+        OSError: If a path cannot be read.
+    """
+
+    root = Path(os.path.realpath(root))
+    entries: list[SkillEntry] = []
+    for child in sorted(root.iterdir()):
+        if child.name.startswith("."):
+            continue
+        skill = child.name
+        skill_dir = Path(os.path.realpath(child))
+        if not skill_dir.is_relative_to(root):
+            raise ValueError(f"{skill}: leaves the folder")
+        if skill_dir.is_file():
+            continue
+        if not skill_dir.is_dir():
+            raise ValueError(f"{skill}: broken link or not a folder")
+        if skill in reserved:
+            raise ValueError(f"{skill}: a bundled skill already has this name")
+        entries.append(_entry(skill, skill_dir, f"skill://{skill}", confine=root))
+    if not entries:
+        raise ValueError("no skill folder in it")
     return tuple(entries)

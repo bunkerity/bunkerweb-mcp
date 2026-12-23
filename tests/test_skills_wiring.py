@@ -218,3 +218,69 @@ async def test_stdio_skills_disabled_serves_no_extension(tmp_path: Path) -> None
         with pytest.raises(Exception, match="-32601|not found") as raised:
             await _raw(client, "skills/list")
         assert "32601" in str(raised.value) or "not found" in str(raised.value).lower()
+
+
+# --- Operator runbooks (MCP_SKILLS_PATH) --------------------------------------------------------
+
+RUNBOOK = "skill://acme-unban/SKILL.md"
+
+
+def _runbook(root: Path, name: str = "acme-unban") -> Path:
+    skill_dir = root / name
+    skill_dir.mkdir()
+    front = f"---\nname: {name}\ndescription: Unban an Acme client.\n---\n"
+    (skill_dir / "SKILL.md").write_bytes(f"{front}# Steps\r\n".encode())
+    return skill_dir
+
+
+@pytest.mark.asyncio
+async def test_http_serves_operator_skills(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    (_runbook(tmp_path) / "FAQ #1.md").write_text("Why banned?\n")
+    app = _app(monkeypatch, MCP_ENABLE_SKILLS=True, MCP_SKILLS_PATH=str(tmp_path))
+    async with _client(app) as client:
+        listed = (await _rpc(client, "skills/list", headers=BEARER)).json()["result"]["skills"]
+        got = await _rpc(client, "skills/get", {"uri": RUNBOOK}, BEARER)
+        assert len(listed) == SKILL_COUNT + 1 == 14
+        runbook = got.json()["result"]["skill"]
+        assert runbook == next(s for s in listed if s["uri"] == RUNBOOK)
+        assert {r["uri"] for r in runbook["resources"]} == {
+            RUNBOOK,
+            "skill://acme-unban/FAQ%20%231.md",
+        }
+        for resource in runbook["resources"]:
+            read = await _rpc(client, "resources/read", {"uri": resource["uri"]}, BEARER)
+            assert read.status_code == 200, read.text
+            raw = read.json()["result"]["contents"][0]["text"].encode("utf-8")
+            assert resource["digest"] == "sha256:" + hashlib.sha256(raw).hexdigest()
+            assert resource["size"] == len(raw)
+        resources = (await _rpc(client, "resources/list", headers=BEARER)).json()["result"]
+        names = {r["uri"]: r["name"] for r in resources["resources"]}
+    assert names[RUNBOOK] == "acme-unban"
+    assert names["skill://acme-unban/FAQ%20%231.md"] == "FAQ #1.md"
+
+
+@pytest.mark.asyncio
+async def test_stdio_serves_operator_skills(tmp_path: Path) -> None:
+    runbooks = tmp_path / "runbooks"
+    runbooks.mkdir()
+    _runbook(runbooks)
+    async with Client(_stdio_params(tmp_path, MCP_SKILLS_PATH=str(runbooks))) as client:
+        listed = await _raw(client, "skills/list")
+    assert len(listed["skills"]) == SKILL_COUNT + 1 == 14
+    assert RUNBOOK in {skill["uri"] for skill in listed["skills"]}
+
+
+def test_bad_skills_path_stops_the_start(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    (tmp_path / "forgot").mkdir()
+    with pytest.raises(RuntimeError, match=r"MCP_SKILLS_PATH.*no SKILL\.md"):
+        _app(monkeypatch, MCP_ENABLE_SKILLS=True, MCP_SKILLS_PATH=str(tmp_path))
+
+
+def test_bundled_name_stops_the_start(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    _runbook(tmp_path, "bunkerweb")
+    with pytest.raises(RuntimeError, match="MCP_SKILLS_PATH.*bunkerweb.*bundled"):
+        _app(monkeypatch, MCP_ENABLE_SKILLS=True, MCP_SKILLS_PATH=str(tmp_path))
+
+
+def test_disabled_skills_ignore_a_bad_path(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    _app(monkeypatch, MCP_ENABLE_SKILLS=False, MCP_SKILLS_PATH=str(tmp_path / "missing"))

@@ -2,11 +2,12 @@
 
 import hashlib
 import os
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 
-from bunkerweb_mcp.skill_catalog import SKILL_URI_PREFIX, load_skills
+from bunkerweb_mcp.skill_catalog import SKILL_URI_PREFIX, load_operator_skills, load_skills
 
 
 def _skill(root: Path, name: str, front: str | None = None, body: str = "# Body\n") -> Path:
@@ -183,3 +184,189 @@ def test_bundled_skills_load() -> None:
     names = {e.name for e in entries}
     assert {"bunkerweb", "bunkerweb-troubleshooting", "bunkerweb-modsecurity-crs-tuning"} <= names
     assert sum(len(e.files) for e in entries) == 59
+
+
+# --- Operator folders (MCP_SKILLS_PATH) ---------------------------------------------------------
+
+
+def test_operator_skill_address(tmp_path: Path) -> None:
+    _skill(tmp_path, "acme-unban")
+    (entry,) = load_operator_skills(tmp_path)
+    assert entry.uri == "skill://acme-unban/SKILL.md"
+    assert [f.uri for f in entry.files] == ["skill://acme-unban/SKILL.md"]
+
+
+def test_operator_folder_accepts_a_configmap_mount(tmp_path: Path) -> None:
+    """Whole folder: ..data -> ..ts, acme-unban and README.md -> ..data/<same name>."""
+    _skill(tmp_path / "..ts", "acme-unban")
+    (tmp_path / "..ts" / "README.md").write_text("Runbooks.")
+    (tmp_path / "..data").symlink_to("..ts")
+    (tmp_path / "README.md").symlink_to("..data/README.md")
+    (tmp_path / "acme-unban").symlink_to("..data/acme-unban")
+    assert [e.name for e in load_operator_skills(tmp_path)] == ["acme-unban"]
+
+
+def test_operator_folder_accepts_one_configmap_per_skill(tmp_path: Path) -> None:
+    """acme-unban/SKILL.md -> ..data/SKILL.md inside a real acme-unban directory."""
+    mount = tmp_path / "acme-unban"
+    _skill(mount, "..ts", "name: acme-unban\ndescription: Use when testing acme-unban.")
+    (mount / "..data").symlink_to("..ts")
+    (mount / "SKILL.md").symlink_to("..data/SKILL.md")
+    (entry,) = load_operator_skills(tmp_path)
+    assert len(entry.files) == 1
+
+
+def test_operator_folder_ignores_dotfiles_and_loose_files(tmp_path: Path) -> None:
+    skill_dir = _skill(tmp_path, "acme-unban")
+    (tmp_path / "README.md").write_text("Runbooks.")
+    (tmp_path / ".git").mkdir()
+    (skill_dir / ".cache").write_bytes(b"\xff")
+    (entry,) = load_operator_skills(tmp_path)
+    assert len(entry.files) == 1
+
+
+def test_operator_file_names_are_percent_encoded(tmp_path: Path) -> None:
+    skill_dir = _skill(tmp_path, "acme-unban")
+    (skill_dir / "FAQ #1.md").write_text("faq")
+    (skill_dir / "references").mkdir()
+    (skill_dir / "references" / "a?b.md").write_text("ref")
+    (entry,) = load_operator_skills(tmp_path)
+    assert {f.uri for f in entry.files} == {
+        "skill://acme-unban/SKILL.md",
+        "skill://acme-unban/FAQ%20%231.md",
+        "skill://acme-unban/references/a%3Fb.md",
+    }
+
+
+def _op_missing(root: Path) -> None:
+    root.rmdir()
+
+
+def _op_empty(root: Path) -> None:
+    (root / "README.md").write_text("no skill here")
+
+
+def _op_missing_skill_md(root: Path) -> None:
+    _skill(root, "acme-unban")
+    (root / "forgot").mkdir()
+    (root / "forgot" / "notes.md").write_text("x")
+
+
+def _op_no_frontmatter(root: Path) -> None:
+    _skill(root, "acme-unban")
+    (root / "broken").mkdir()
+    (root / "broken" / "SKILL.md").write_text("# no frontmatter\n")
+
+
+def _op_name_mismatch(root: Path) -> None:
+    _skill(root, "acme-unban")
+    _skill(root, "other", "name: acme\ndescription: Use when testing.")
+
+
+def _op_file_link_outside(root: Path) -> None:
+    skill_dir = _skill(root, "acme-unban")
+    (root.parent / "secret.md").write_text("secret")
+    (skill_dir / "link.md").symlink_to(root.parent / "secret.md")
+
+
+def _op_skill_link_outside(root: Path) -> None:
+    _skill(root.parent / "elsewhere", "acme-unban")
+    (root / "acme-unban").symlink_to(root.parent / "elsewhere" / "acme-unban")
+
+
+def _op_root_file_link_outside(root: Path) -> None:
+    _skill(root, "acme-unban")
+    (root.parent / "secret.md").write_text("secret")
+    (root / "notes.md").symlink_to(root.parent / "secret.md")
+
+
+def _op_linked_folder(root: Path) -> None:
+    skill_dir = _skill(root, "acme-unban")
+    (skill_dir / "real").mkdir()
+    (skill_dir / "linked").symlink_to("real")
+
+
+def _op_broken_link(root: Path) -> None:
+    _skill(root, "acme-unban")
+    (root / "gone").symlink_to("..data/gone")
+
+
+def _op_fifo(root: Path) -> None:
+    os.mkfifo(_skill(root, "acme-unban") / "pipe.md")
+
+
+def _op_bundled_name(root: Path) -> None:
+    _skill(root, "acme-unban")
+
+
+def _op_non_utf8(root: Path) -> None:
+    (_skill(root, "acme-unban") / "ref.md").write_bytes(b"\xff\xfe\x00bad")
+
+
+def _op_non_utf8_name(root: Path) -> None:
+    (_skill(root, "acme-unban") / os.fsdecode(b"proc\xe9dure.md")).write_text("x")
+
+
+def _op_too_many_files(root: Path) -> None:
+    skill_dir = _skill(root, "acme-unban")
+    for i in range(512):
+        (skill_dir / f"f{i}.md").write_text("x")
+
+
+def _op_too_large(root: Path) -> None:
+    (_skill(root, "acme-unban") / "big.md").write_bytes(b"x" * (16 * 1024 * 1024))
+
+
+def _op_unreadable_file(root: Path) -> None:
+    path = _skill(root, "acme-unban") / "locked.md"
+    path.write_text("x")
+    path.chmod(0)
+
+
+def _op_unreadable_folder(root: Path) -> None:
+    path = _skill(root, "acme-unban") / "sealed"
+    path.mkdir()
+    (path / "step.md").write_text("x")
+    path.chmod(0)
+
+
+needs_non_root = pytest.mark.skipif(os.geteuid() == 0, reason="root reads mode 000")
+
+
+@pytest.mark.parametrize(
+    ("build", "match"),
+    [
+        (_op_missing, "runbooks"),
+        (_op_empty, "no skill"),
+        (_op_missing_skill_md, r"forgot.*no SKILL\.md"),
+        (_op_no_frontmatter, "broken.*frontmatter"),
+        (_op_name_mismatch, "other.*differs from the dir"),
+        (_op_file_link_outside, "leaves the folder"),
+        (_op_skill_link_outside, "leaves the folder"),
+        (_op_root_file_link_outside, r"notes\.md: leaves the folder"),
+        (_op_linked_folder, "linked folder"),
+        (_op_broken_link, "gone.*broken link"),
+        (_op_fifo, r"pipe\.md is not a regular file"),
+        (_op_bundled_name, "acme-unban.*bundled"),
+        (_op_non_utf8, "acme-unban"),
+        (_op_non_utf8_name, "acme-unban.*not valid UTF-8"),
+        (_op_too_many_files, "acme-unban"),
+        (_op_too_large, "acme-unban"),
+        pytest.param(_op_unreadable_file, r"locked\.md", marks=needs_non_root),
+        pytest.param(_op_unreadable_folder, "sealed", marks=needs_non_root),
+    ],
+)
+def test_operator_folder_rejects(tmp_path: Path, build: Callable[[Path], None], match: str) -> None:
+    root = tmp_path / "runbooks"
+    root.mkdir()
+    build(root)
+    reserved = {"acme-unban"} if build is _op_bundled_name else set()
+    try:
+        with pytest.raises((ValueError, OSError), match=match):
+            load_operator_skills(root, reserved=reserved)
+    finally:
+        # Mode 000 entries would stop pytest from removing its temporary folder later.
+        for name in ("locked.md", "sealed"):
+            path = root / "acme-unban" / name
+            if path.exists():
+                path.chmod(0o700)

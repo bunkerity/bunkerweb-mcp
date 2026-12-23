@@ -134,6 +134,12 @@ class Settings(BaseSettings):
         description="Serve the bundled BunkerWeb Agent Skills as skill:// resources.",
         alias="MCP_ENABLE_SKILLS",
     )
+    skills_path: Path | None = Field(
+        default=None,
+        description="Folder of the operator's own skills, one sub-folder per skill, served next "
+        "to the bundled ones, unredacted. Read once at startup.",
+        alias="MCP_SKILLS_PATH",
+    )
     read_only: bool = Field(
         default=False,
         description="Register only read-only tools; write tools are not available on any transport.",
@@ -173,9 +179,9 @@ class Settings(BaseSettings):
         "populate_by_name": True,
     }
 
-    @field_validator("bunkerweb_logs_path", mode="before")
+    @field_validator("bunkerweb_logs_path", "skills_path", mode="before")
     @classmethod
-    def empty_logs_path_is_disabled(cls, value: object) -> object:
+    def empty_path_is_disabled(cls, value: object) -> object:
         """Keep an empty environment variable from resolving to the current directory."""
         return None if value == "" else value
 
