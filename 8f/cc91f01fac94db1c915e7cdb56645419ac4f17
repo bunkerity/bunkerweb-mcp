@@ -1,0 +1,43 @@
+docs/adr/README.md
+  s_b936723e781d60::t_9e7488d1c9e24e 34
+README.md
+  s_b936723e781d60::t_9e7488d1c9e24e 68-110,334,356-393,401,404-407,442-443
+docs/security.md
+  s_b936723e781d60::t_9e7488d1c9e24e 108-121,499-500
+renovate.json
+  s_b936723e781d60::t_9e7488d1c9e24e 42
+docs/adr/0011-operator-runbooks-as-skills.md
+  s_0a94ca87b00e04::t_8bc9d05ca26789 78-80
+  s_b936723e781d60::t_9e7488d1c9e24e 1-77,81-85
+docs/adr/0010-skills-extension-before-the-sdk-release.md
+  s_b936723e781d60::t_9e7488d1c9e24e 9-22
+docs/integrations.md
+  s_b936723e781d60::t_9e7488d1c9e24e 14,226,313,318,325,333,350-352,359,378-433,437-456
+  s_0a94ca87b00e04::t_8bc9d05ca26789 434-436
+AGENTS.md
+  s_b936723e781d60::t_9e7488d1c9e24e 34-35,67-74,83-87,123,183,186-187
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "8fcc91f01fac94db1c915e7cdb56645419ac4f17",
+  "prompts": {},
+  "sessions": {
+    "s_0a94ca87b00e04": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "ab6039a1-b3b5-4427-a3e6-1938ed7c5bd6",
+        "model": "claude-sonnet-5-6"
+      },
+      "human_author": "TheophileDiot <tdiot@bunkerity.com>"
+    },
+    "s_b936723e781d60": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "335f6d7e-18ee-45b2-b148-e04c6c536d5c",
+        "model": "claude-sonnet-5-6"
+      },
+      "human_author": "TheophileDiot <tdiot@bunkerity.com>"
+    }
+  }
+}
