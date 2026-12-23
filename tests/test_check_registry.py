@@ -384,8 +384,11 @@ def test_a_missing_or_prefix_token_is_not_found(content: str) -> None:
     assert not check_registry.contains_mcp_name_token(content, NAME)
 
 
+VERSION = json.loads((ROOT / "server.json").read_text(encoding="utf-8"))["version"]
+
+
 def _metadata(body: str, *, header: str = "") -> bytes:
-    head = f"Metadata-Version: 2.4\nName: bunkerweb-mcp\nVersion: 0.8.0\n{header}"
+    head = f"Metadata-Version: 2.4\nName: bunkerweb-mcp\nVersion: {VERSION}\n{header}"
     return f"{head}Description-Content-Type: text/markdown\n\n{body}".encode()
 
 
