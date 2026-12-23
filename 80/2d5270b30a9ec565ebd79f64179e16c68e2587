@@ -1,0 +1,47 @@
+deploy/prometheus/alerts.test.yml
+  s_d89c6dd284bba2::t_bf0db6ba500f63 59-78
+  s_b03f9635bb033d::t_9ecb941b49def8 1-58,79-106
+docs/OBSERVABILITY.md
+  s_0a94ca87b00e04::t_8bc9d05ca26789 59-63
+  s_b03f9635bb033d::t_f7f788a7159095 29-30,42-45,64,76,79,303,306-315
+  s_d89c6dd284bba2::t_35be6021f880bb 304-305
+tests/test_metrics_recording.py
+  s_b03f9635bb033d::t_b98125b8d6e4a0 470-471
+  s_b03f9635bb033d::t_a4021ffeab5ed3 464
+  s_b03f9635bb033d::t_f3201e07429945 10-11,16,23,28,30,442-463,465-469,472-488
+deploy/prometheus/alerts.yml
+  s_b03f9635bb033d::t_f7f788a7159095 86-88,90,96
+  s_d89c6dd284bba2::t_35be6021f880bb 89
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "802d5270b30a9ec565ebd79f64179e16c68e2587",
+  "prompts": {},
+  "sessions": {
+    "s_0a94ca87b00e04": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "ab6039a1-b3b5-4427-a3e6-1938ed7c5bd6",
+        "model": "claude-sonnet-5-6"
+      },
+      "human_author": "TheophileDiot <tdiot@bunkerity.com>"
+    },
+    "s_b03f9635bb033d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "ceb1cb4e-dc0f-4c51-9598-b1b0eeafcdd9",
+        "model": "claude-sonnet-5-6"
+      },
+      "human_author": "TheophileDiot <tdiot@bunkerity.com>"
+    },
+    "s_d89c6dd284bba2": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a0773d88-c679-4c37-a144-4503ce1c2974",
+        "model": "claude-sonnet-5-6"
+      },
+      "human_author": "TheophileDiot <tdiot@bunkerity.com>"
+    }
+  }
+}
