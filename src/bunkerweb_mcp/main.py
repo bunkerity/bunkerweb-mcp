@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
 import logging
 import time
@@ -27,12 +28,7 @@ from .client import BunkerWebClient
 from .config import get_settings
 from .exceptions import ToolExecutionError, ToolValidationError
 from .mcp_adapter import create_fastmcp_server
-from .metrics import (
-    active_websockets,
-    initialize_metrics,
-    tool_calls_total,
-    tool_duration_seconds,
-)
+from .metrics import active_websockets, initialize_metrics, tool_calls_total
 from .prompt_catalog import load_catalog
 from .rate_limiter import WebSocketRateLimiter
 from .redaction import policy_from_settings
@@ -317,6 +313,16 @@ def create_app() -> FastAPI:
                     status_code=status.HTTP_404_NOT_FOUND, detail=f"Unknown tool '{tool_name}'"
                 )
 
+        if is_fastmcp_tool:
+            # The SDK function is called as is, so its argument names are checked here.
+            try:
+                inspect.signature(handler).bind(**params)
+            except TypeError as exc:
+                tool_calls_total.labels(tool_name=tool_name, status="validation_error").inc()
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
+                ) from exc
+
         try:
             start = time.monotonic()
             # FastMCP tools expect **kwargs, BunkerWeb tools expect a dict
@@ -329,18 +335,12 @@ def create_app() -> FastAPI:
                 result = await handler(params)
             duration = time.monotonic() - start
 
-            # Record metrics
-            tool_calls_total.labels(tool_name=tool_name, status="success").inc()
-            tool_duration_seconds.labels(tool_name=tool_name).observe(duration)
-
             LOGGER.info(
                 "tool_call", extra={"metrics": {"tool": tool_name, "duration_seconds": duration}}
             )
         except ToolValidationError as exc:
-            tool_calls_total.labels(tool_name=tool_name, status="validation_error").inc()
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
         except ToolExecutionError as exc:
-            tool_calls_total.labels(tool_name=tool_name, status="execution_error").inc()
             raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
 
         response_payload: dict[str, Any] = {"id": request_id, "result": result}

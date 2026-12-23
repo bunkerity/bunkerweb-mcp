@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
+import time
 from collections.abc import Iterable
 from http import HTTPStatus
 from typing import Any, TypeVar
@@ -14,6 +16,7 @@ from tenacity import AsyncRetrying, retry_if_exception, stop_after_attempt, wait
 from . import __version__
 from .config import Settings, get_settings
 from .exceptions import BunkerWebError, ToolValidationError
+from .metrics import api_duration_seconds, api_errors_total, api_requests_total
 from .schemas.bans import BanRequestModel, BansResponse, UnbanRequestModel
 from .schemas.cache import CacheFilesDeleteRequest, CacheResponse
 from .schemas.common import ApiResponse, JsonDict
@@ -194,7 +197,7 @@ class BunkerWebClient:
 
         async for attempt in retrying:  # pragma: no cover - tenacity handles iteration
             with attempt:
-                response = await self._client.request(method, url, **kwargs)
+                response = await self._send(method, url, **kwargs)
                 if allowed_statuses and response.status_code in allowed_statuses:
                     return response
                 try:
@@ -209,6 +212,36 @@ class BunkerWebClient:
                 return response
 
         raise RuntimeError("Retry loop exhausted")
+
+    async def _send(self, method: str, url: str, **kwargs: Any) -> httpx.Response:
+        """Send one attempt and record it, before any status handling."""
+        # The first path segment only: later ones hold service and host names.
+        endpoint = "/" + url.lstrip("/").partition("/")[0]
+        start = time.monotonic()
+        status = error_type = None
+        try:
+            response = await self._client.request(method, url, **kwargs)
+            status = str(response.status_code)
+            if response.status_code >= HTTPStatus.INTERNAL_SERVER_ERROR:
+                error_type = "http_5xx"
+            return response
+        except httpx.RequestError as exc:
+            status = "error"
+            error_type = "timeout" if isinstance(exc, httpx.TimeoutException) else "connection"
+            raise
+        except asyncio.CancelledError:
+            # Not an API error: the cause can be a client that left.
+            status = "cancelled"
+            raise
+        finally:
+            # No status: not sent or not a transport failure, so there is no outcome to record.
+            if status is not None:
+                api_requests_total.labels(endpoint=endpoint, method=method, status=status).inc()
+                api_duration_seconds.labels(endpoint=endpoint, method=method).observe(
+                    time.monotonic() - start
+                )
+            if error_type is not None:
+                api_errors_total.labels(endpoint=endpoint, error_type=error_type).inc()
 
     async def _request_json(
         self,

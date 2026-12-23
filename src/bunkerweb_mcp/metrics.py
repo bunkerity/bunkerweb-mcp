@@ -7,7 +7,17 @@ This module provides Prometheus metrics for monitoring the MCP server:
 - WebSocket connection metrics
 """
 
+import functools
+import time
+from collections.abc import Awaitable, Callable
+from typing import ParamSpec, TypeVar
+
 from prometheus_client import Counter, Gauge, Histogram, Info
+
+from .exceptions import ToolValidationError
+
+P = ParamSpec("P")
+R = TypeVar("R")
 
 # Server info
 mcp_info = Info("mcp_server", "MCP BunkerWeb server information")
@@ -50,20 +60,6 @@ cache_misses_total = Counter(
     "mcp_cache_misses_total", "Total number of cache misses", ["cache_type"]
 )
 
-cache_size_bytes = Gauge("mcp_cache_size_bytes", "Current cache size in bytes", ["cache_type"])
-
-# Resource metrics
-resource_calls_total = Counter(
-    "mcp_resource_calls_total", "Total number of resource calls", ["resource_uri", "status"]
-)
-
-resource_duration_seconds = Histogram(
-    "mcp_resource_duration_seconds",
-    "Resource call duration in seconds",
-    ["resource_uri"],
-    buckets=(0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0),
-)
-
 # Search metrics (for semantic search)
 search_queries_total = Counter(
     "mcp_search_queries_total", "Total number of search queries", ["mode", "status"]
@@ -81,6 +77,36 @@ search_results_count = Histogram(
     "Number of search results returned",
     buckets=(0, 1, 5, 10, 25, 50, 100),
 )
+
+
+def count_tool_calls(name: str, handler: Callable[P, Awaitable[R]]) -> Callable[P, Awaitable[R]]:
+    """Count and time every call of a tool handler.
+
+    Args:
+        name: Registered tool name, used as the label.
+        handler: Tool handler. Its signature is kept, because the SDK reads it.
+
+    Returns:
+        The wrapped handler.
+    """
+
+    @functools.wraps(handler)
+    async def counted(*args: P.args, **kwargs: P.kwargs) -> R:
+        start = time.monotonic()
+        # Stays on any other exception, cancellation (the /ws timeout) included.
+        status = "execution_error"
+        try:
+            result = await handler(*args, **kwargs)
+            status = "success"
+            return result
+        except ToolValidationError:
+            status = "validation_error"
+            raise
+        finally:
+            tool_calls_total.labels(tool_name=name, status=status).inc()
+            tool_duration_seconds.labels(tool_name=name).observe(time.monotonic() - start)
+
+    return counted
 
 
 def initialize_metrics(version: str = "unknown") -> None:

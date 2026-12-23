@@ -157,7 +157,7 @@ async def handle_get_instance(
     """
     settings = get_settings()
     if settings.cache_enabled:
-        cache_key = f"instance_get:{params.hostname}"
+        cache_key = f"get_instance:{params.hostname}"
 
         async def fetch_and_serialize() -> dict[str, Any]:
             response = await client.get_instance(params.hostname)

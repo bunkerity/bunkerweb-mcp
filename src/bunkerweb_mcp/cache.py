@@ -8,6 +8,8 @@ from typing import Any
 from aiocache import Cache
 from aiocache.serializers import JsonSerializer
 
+from .metrics import cache_hits_total, cache_misses_total
+
 # Initialize in-memory cache with JSON serialization
 cache = Cache(Cache.MEMORY, serializer=JsonSerializer())
 
@@ -22,6 +24,11 @@ CACHE_TTL = {
     "list_bans": 30,  # 30 seconds
 }
 
+# Both series exist before the first call, so a hit ratio reads 0 instead of "no data".
+for _cache_type in CACHE_TTL:
+    cache_hits_total.labels(cache_type=_cache_type)
+    cache_misses_total.labels(cache_type=_cache_type)
+
 
 async def get_cached(
     key: str,
@@ -31,17 +38,20 @@ async def get_cached(
     """Get value from cache or fetch and cache it.
 
     Args:
-        key: Cache key
+        key: Cache key, starting with a ``CACHE_TTL`` key and a colon when it has arguments
         ttl: Time-to-live in seconds
         fetch_func: Async function to fetch data on cache miss
 
     Returns:
         Cached or freshly fetched value
     """
+    cache_type = key.partition(":")[0]
     cached = await cache.get(key)
     if cached is not None:
+        cache_hits_total.labels(cache_type=cache_type).inc()
         return cached
 
+    cache_misses_total.labels(cache_type=cache_type).inc()
     value = await fetch_func()
     await cache.set(key, value, ttl=ttl)
     return value

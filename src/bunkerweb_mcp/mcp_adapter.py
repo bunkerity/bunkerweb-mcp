@@ -25,12 +25,13 @@ from mcp.server.mcpserver.prompts.base import Message, Prompt
 from mcp.server.mcpserver.resources import FunctionResource, TextResource
 from mcp.shared.exceptions import MCPError
 from mcp_types.jsonrpc import INVALID_PARAMS
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 from pydantic.fields import PydanticUndefined  # type: ignore[attr-defined]
 
 from . import __version__
 from .config import Settings
 from .exceptions import BunkerWebError, ToolExecutionError, ToolValidationError
+from .metrics import count_tool_calls, tool_calls_total
 from .search_client import SearchMode
 from .skill_catalog import SKILL_URI_PREFIX, SkillEntry, load_operator_skills, load_skills
 from .tools import Tools
@@ -130,7 +131,12 @@ def _build_tool_callable(
     """Return a MCPServer-compatible callable wrapping a legacy tool handler."""
 
     async def tool_callable(**raw_kwargs: Any) -> dict[str, Any]:
-        params = params_model.model_validate(raw_kwargs)
+        try:
+            params = params_model.model_validate(raw_kwargs)
+        except ValidationError:
+            # The SDK's schema check is looser than the model, so the handler is never reached.
+            tool_calls_total.labels(tool_name=name, status="validation_error").inc()
+            raise
         try:
             return await handler(params)
         except (BunkerWebError, ToolValidationError, ToolExecutionError) as exc:
@@ -559,7 +565,7 @@ def _register_search_tool(server: MCPServer, settings: Settings) -> None:
     # Register the tool
     effect = effect_for("search_bunkerweb_docs")
     server.add_tool(
-        search_bunkerweb_docs,
+        count_tool_calls("search_bunkerweb_docs", search_bunkerweb_docs),
         name="search_bunkerweb_docs",
         description=SEARCH_TOOL_DESCRIPTION,
         title=tool_title("search_bunkerweb_docs"),

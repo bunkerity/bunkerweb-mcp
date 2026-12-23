@@ -46,7 +46,7 @@ async def handle_get_global_config(
     """Read the global configuration values."""
     settings = get_settings()
     if settings.cache_enabled:
-        cache_key = f"global_config_read:{params.full}:{params.methods}"
+        cache_key = f"get_global_config:{params.full}:{params.methods}"
 
         async def fetch_and_serialize() -> dict[str, Any]:
             response = await client.read_global_config(full=params.full, methods=params.methods)

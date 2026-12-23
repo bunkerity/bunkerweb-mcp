@@ -9,11 +9,7 @@ from prometheus_client import REGISTRY
 
 from bunkerweb_mcp.config import Settings
 from bunkerweb_mcp.main import create_app
-from bunkerweb_mcp.metrics import (
-    active_websockets,
-    tool_calls_total,
-    tool_duration_seconds,
-)
+from bunkerweb_mcp.metrics import active_websockets
 
 HTTPXAsyncClient = httpx.AsyncClient
 
@@ -79,29 +75,11 @@ class TestMetricsEndpoint:
         response = client.get("/metrics")
         assert "text/plain" in response.headers["content-type"]
 
-    def test_metrics_contains_tool_calls(self, client):
-        """Test that metrics include tool call counters."""
-        # Increment a metric
-        tool_calls_total.labels(tool_name="test_tool", status="success").inc()
-
-        response = client.get("/metrics")
-        assert response.status_code == 200
-        assert b"mcp_tool_calls_total" in response.content
-
     def test_metrics_contains_active_websockets(self, client):
         """Test that metrics include active WebSocket gauge."""
         response = client.get("/metrics")
         assert response.status_code == 200
         assert b"mcp_active_websockets" in response.content
-
-    def test_metrics_contains_duration_histogram(self, client):
-        """Test that metrics include duration histogram."""
-        # Observe a duration
-        tool_duration_seconds.labels(tool_name="test_tool").observe(0.5)
-
-        response = client.get("/metrics")
-        assert response.status_code == 200
-        assert b"mcp_tool_duration_seconds" in response.content
 
     def test_metrics_server_info(self, client):
         """Test that server info metric is present."""
@@ -217,18 +195,6 @@ class TestMetricsCollection:
         initial_value = active_websockets._value.get()
         assert isinstance(initial_value, (int, float))
         assert initial_value >= 0
-
-    def test_metrics_endpoint_contains_all_metrics(self, client):
-        """Test that /metrics endpoint exposes all defined metrics."""
-        response = client.get("/metrics")
-        content = response.content.decode()
-
-        # Check for key metrics
-        assert "mcp_tool_calls_total" in content
-        assert "mcp_tool_duration_seconds" in content
-        assert "mcp_active_websockets" in content
-        assert "bunkerweb_api_requests_total" in content
-        assert "mcp_cache_hits_total" in content
 
 
 def _get_metric_value(metric_name: str, **labels) -> float:

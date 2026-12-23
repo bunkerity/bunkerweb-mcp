@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any
 from mcp.types import ToolAnnotations
 
 from ..exceptions import BunkerWebError, ToolExecutionError, ToolValidationError
+from ..metrics import count_tool_calls, tool_calls_total
 from ..redaction import withheld_error
 from . import (
     ban_handlers,
@@ -386,6 +387,11 @@ class Tools:
             self._registry = {
                 name: entry for name, entry in self._registry.items() if effect_for(name).read_only
             }
+        # Last, so that every outcome of the wrappers above is counted.
+        self._registry = {
+            name: (model, count_tool_calls(name, handler))
+            for name, (model, handler) in self._registry.items()
+        }
 
     def _wrap(
         self, handler: Callable[[BunkerWebClientProtocol, Any], Awaitable[dict[str, Any]]]
@@ -457,6 +463,7 @@ class Tools:
             try:
                 params = params_model.model_validate(payload)
             except Exception as exc:  # noqa: BLE001 - bubble up validation errors
+                tool_calls_total.labels(tool_name=name, status="validation_error").inc()
                 raise ToolValidationError(str(exc)) from exc
             try:
                 return await handler(params)

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import time
 from enum import StrEnum
 from typing import Any
 
@@ -10,6 +11,7 @@ import httpx
 from pydantic import BaseModel
 
 from .config import Settings
+from .metrics import search_duration_seconds, search_queries_total, search_results_count
 
 LOGGER = logging.getLogger(__name__)
 
@@ -114,6 +116,8 @@ class SearchClient:
         if not self._http_client:
             self._http_client = httpx.AsyncClient(timeout=self.timeout)
 
+        start = time.monotonic()
+        status = "error"
         try:
             response = await self._http_client.post(
                 f"{self.api_url}/search",
@@ -130,13 +134,22 @@ class SearchClient:
             data = response.json()
             results = data.get("results", [])
 
-            return [SearchResult(**r) for r in results]
+            parsed = [SearchResult(**r) for r in results]
+            status = "success"
+            search_results_count.observe(len(parsed))
+            return parsed
 
         except httpx.HTTPError as e:
             LOGGER.error(f"Search API request failed: {e}")
             # Return empty results instead of raising
             # This makes search failures graceful
             return []
+
+        finally:
+            search_queries_total.labels(mode=SearchMode.REMOTE.value, status=status).inc()
+            search_duration_seconds.labels(mode=SearchMode.REMOTE.value).observe(
+                time.monotonic() - start
+            )
 
 
 __all__ = ["SearchClient", "SearchMode", "SearchResult"]
