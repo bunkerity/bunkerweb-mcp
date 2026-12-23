@@ -1,20 +1,17 @@
 """Skills extension (SEP-2640) on a bare MCPServer, driven in-process over streamable HTTP."""
 
-import dataclasses
 import hashlib
-import importlib.util
-import inspect
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
 
 import pytest
 from httpx import ASGITransport, AsyncClient
-from mcp.server.extension import Extension, MethodBinding
+from mcp.extensions.skills.types import EXTENSION_ID
 from mcp.server.mcpserver import MCPServer
 
+from bunkerweb_mcp.mcp_adapter import _skills_extension
 from bunkerweb_mcp.skill_catalog import SKILL_URI_PREFIX, SKILLS_DIR, load_skills
-from bunkerweb_mcp.skills_extension import EXTENSION_ID, BunkerWebSkills
 
 MODERN = "2026-07-28"
 LEGACY = "2025-11-25"
@@ -31,7 +28,7 @@ SKILLS = load_skills()
 @asynccontextmanager
 async def served() -> AsyncIterator[AsyncClient]:
     """A bare server with the extension; the session manager must start and stop in one task."""
-    server = MCPServer("skills-test", extensions=[BunkerWebSkills(SKILLS)])
+    server = MCPServer("skills-test", extensions=[_skills_extension(SKILLS)])
     app = server.streamable_http_app(
         streamable_http_path="/", json_response=True, stateless_http=True
     )
@@ -86,7 +83,7 @@ async def test_list_shape_and_byte_manifest() -> None:
     result = response.json()["result"]
     assert (result["ttlMs"], result["cacheScope"], result["resultType"]) == (
         300_000,
-        "public",
+        "private",
         "complete",
     )
     assert "nextCursor" not in result
@@ -113,7 +110,7 @@ async def test_get_returns_one_skill() -> None:
     result = response.json()["result"]
     assert (result["ttlMs"], result["cacheScope"], result["resultType"]) == (
         300_000,
-        "public",
+        "private",
         "complete",
     )
     assert result["skill"] == next(s for s in listed if s["uri"] == BUNDLE)
@@ -155,7 +152,7 @@ async def test_legacy_wire_strips_cache_fields() -> None:
 
 
 @pytest.mark.asyncio
-async def test_legacy_initialize_does_not_advertise_extension() -> None:
+async def test_legacy_initialize_advertises_extension() -> None:
     init = {
         "jsonrpc": "2.0",
         "id": 1,
@@ -168,30 +165,4 @@ async def test_legacy_initialize_does_not_advertise_extension() -> None:
     }
     async with served() as client:
         result = (await client.post("/", json=init, headers=ACCEPT)).json()["result"]
-    assert "extensions" not in result["capabilities"]
-
-
-def test_ttl_is_configurable() -> None:
-    assert BunkerWebSkills(SKILLS, ttl_ms=1)._ttl_ms == 1  # noqa: SLF001
-    assert BunkerWebSkills(SKILLS).settings() == {}
-
-
-def test_tripwire_sdk_ships_skills() -> None:
-    """Fails when the SDK ships Skills: swap this module for `mcp.server.skills`."""
-    assert importlib.util.find_spec("mcp.server.skills") is None, (
-        "SDK ships Skills: replace skills_extension, BW-284"
-    )
-
-
-def test_tripwire_extension_api_signature() -> None:
-    """Fails when the 2.3.0 Extension / MethodBinding contract this module relies on changes."""
-    assert [f.name for f in dataclasses.fields(MethodBinding)] == [
-        "method",
-        "params_type",
-        "handler",
-        "protocol_versions",
-    ]
-    assert dataclasses.fields(MethodBinding)[-1].default is None
-    for name in ("settings", "methods"):
-        assert list(inspect.signature(getattr(Extension, name)).parameters) == ["self"]
-    assert "extensions" in inspect.signature(MCPServer.__init__).parameters
+    assert result["capabilities"]["extensions"] == {EXTENSION_ID: {}}

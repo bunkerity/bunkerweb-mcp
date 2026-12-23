@@ -20,13 +20,13 @@ from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient, Response
 from mcp import Client
 from mcp.client.stdio import StdioServerParameters
+from mcp.extensions.skills.types import EXTENSION_ID
 from mcp_types import Request
 from pydantic import TypeAdapter
 
 from bunkerweb_mcp.config import Settings
 from bunkerweb_mcp.main import create_app
 from bunkerweb_mcp.skill_catalog import SKILL_URI_PREFIX, SKILLS_DIR, load_skills
-from bunkerweb_mcp.skills_extension import EXTENSION_ID
 
 MODERN = "2026-07-28"
 TOKEN = "skills-wiring-token"

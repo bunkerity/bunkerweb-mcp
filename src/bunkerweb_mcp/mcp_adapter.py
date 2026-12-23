@@ -7,11 +7,23 @@ import json
 from collections.abc import Awaitable, Callable, Sequence
 from typing import Annotated, Any, Literal
 
+from mcp.extensions.skills.server import Skills
+from mcp.extensions.skills.types import (
+    GetSkillRequestParams,
+    GetSkillResult,
+    ListSkillsRequestParams,
+    ListSkillsResult,
+    Skill,
+    SkillResource,
+)
 from mcp.server import MCPServer
 from mcp.server.caching import CacheHint
+from mcp.server.context import ServerRequestContext
 from mcp.server.mcpserver.exceptions import ResourceError, ToolError
 from mcp.server.mcpserver.prompts.base import Message, Prompt
 from mcp.server.mcpserver.resources import FunctionResource, TextResource
+from mcp.shared.exceptions import MCPError
+from mcp_types.jsonrpc import INVALID_PARAMS
 from pydantic import BaseModel, Field
 from pydantic.fields import PydanticUndefined  # type: ignore[attr-defined]
 
@@ -20,7 +32,6 @@ from .config import Settings
 from .exceptions import BunkerWebError, ToolExecutionError, ToolValidationError
 from .search_client import SearchMode
 from .skill_catalog import SKILL_URI_PREFIX, SkillEntry, load_skills
-from .skills_extension import BunkerWebSkills
 from .tools import Tools
 from .tools.paging import unbounded
 from .tools.registry import SEARCH_TOOL_DESCRIPTION, TOOL_EFFECTS, effect_for, tool_title
@@ -222,7 +233,7 @@ def create_fastmcp_server(settings: Settings, tools: Tools) -> MCPServer:
         version=__version__,
         instructions=_build_instructions(settings, with_skills=bool(skills)),
         cache_hints=dict.fromkeys(LIST_METHODS, LIST_CACHE_HINT),
-        extensions=[BunkerWebSkills(skills)] if skills else [],
+        extensions=[_skills_extension(skills)] if skills else [],
     )
 
     # Register all tools from the tools registry
@@ -261,6 +272,39 @@ def create_fastmcp_server(settings: Settings, tools: Tools) -> MCPServer:
     _register_search_tool(server, settings)
 
     return server
+
+
+def _skills_extension(skills: Sequence[SkillEntry]) -> Skills:
+    """Answer ``skills/list`` and ``skills/get``; digests and sizes come from ``skill_catalog``."""
+    served = {
+        entry.uri: Skill(
+            uri=entry.uri,
+            frontmatter=entry.frontmatter,
+            resources=[SkillResource(uri=f.uri, digest=f.digest, size=f.size) for f in entry.files],
+        )
+        for entry in skills
+    }
+
+    async def list_skills(
+        ctx: ServerRequestContext[Any, Any], params: ListSkillsRequestParams
+    ) -> ListSkillsResult:
+        return ListSkillsResult(
+            skills=list(served.values()),
+            ttl_ms=LIST_CACHE_HINT.ttl_ms,
+            cache_scope=LIST_CACHE_HINT.scope,
+        )
+
+    async def get_skill(
+        ctx: ServerRequestContext[Any, Any], params: GetSkillRequestParams
+    ) -> GetSkillResult:
+        skill = served.get(params.uri)
+        if skill is None:
+            raise MCPError(code=INVALID_PARAMS, message=f"No skill is served at {params.uri}")
+        return GetSkillResult(
+            skill=skill, ttl_ms=LIST_CACHE_HINT.ttl_ms, cache_scope=LIST_CACHE_HINT.scope
+        )
+
+    return Skills(list_skills=list_skills, get_skill=get_skill)
 
 
 def _register_skill_resources(server: MCPServer, skills: Sequence[SkillEntry]) -> None:
