@@ -93,7 +93,8 @@ def record_tool_call(name: str, outcome: str, duration: float | None = None) -> 
 
     Args:
         name: Registered tool name, used as the metric label.
-        outcome: ``success``, ``validation_error``, ``execution_error`` or ``forbidden``.
+        outcome: ``success``, ``validation_error``, ``execution_error``, ``forbidden`` or
+            ``declined``.
         duration: Seconds the handler ran; None when the call was refused before it.
     """
     tool_calls_total.labels(tool_name=name, status=outcome).inc()

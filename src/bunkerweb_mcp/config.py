@@ -110,6 +110,18 @@ class Settings(BaseSettings):
         "Anyone who reaches the port can then change BunkerWeb.",
         alias="MCP_ALLOW_UNAUTHENTICATED",
     )
+    confirm_destructive: bool = Field(
+        default=False,
+        description="Ask the person before a destructive tool runs, on clients that can answer "
+        "(protocol 2026-07-28 with form elicitation). Prevents mistakes; not a security control.",
+        alias="MCP_CONFIRM_DESTRUCTIVE",
+    )
+    state_key: SecretStr | None = Field(
+        default=None,
+        description="Key that seals a confirmation question, at least 32 bytes; random per "
+        "process when unset. Required with WORKERS above 1 (masked in logs).",
+        alias="MCP_STATE_KEY",
+    )
     log_level: str = Field(
         default="INFO",
         description="Application log level.",
@@ -233,7 +245,9 @@ class Settings(BaseSettings):
         """Keep an empty environment variable from resolving to the current directory."""
         return None if value == "" else value
 
-    @field_validator("oidc_issuer", "oidc_audience", "public_url", "oidc_scopes", mode="before")
+    @field_validator(
+        "oidc_issuer", "oidc_audience", "public_url", "oidc_scopes", "state_key", mode="before"
+    )
     @classmethod
     def empty_is_unset(cls, value: object) -> object:
         """A Compose file passes an unset variable through as an empty one."""
@@ -303,6 +317,19 @@ class Settings(BaseSettings):
         if self.read_token is None:
             return None
         return self.read_token.get_secret_value()
+
+    def get_state_key(self) -> str | None:
+        """Get the confirmation key securely.
+
+        Returns:
+            The key string, or None if not configured.
+
+        Note:
+            Use this method cautiously and never log the returned value.
+        """
+        if self.state_key is None:
+            return None
+        return self.state_key.get_secret_value()
 
 
 @lru_cache(maxsize=1)

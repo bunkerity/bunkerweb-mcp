@@ -6,6 +6,7 @@ import asyncio
 import inspect
 import json
 import logging
+import os
 import re
 import time
 from contextlib import asynccontextmanager, suppress
@@ -153,6 +154,14 @@ def _build_oidc(settings: Settings) -> _Oidc | None:
     )
 
 
+def _several_workers() -> bool:
+    """Whether the container starts more than one server process (WORKERS, see the Dockerfile)."""
+    try:
+        return int(os.environ.get("WORKERS", "")) > 1
+    except ValueError:
+        return False
+
+
 def create_app() -> FastAPI:
     settings = get_settings()
     configure_logging(settings.log_level)
@@ -183,6 +192,11 @@ def create_app() -> FastAPI:
         LOGGER.warning(
             "HTTP endpoints are unauthenticated (BUNKERWEB_WEBSOCKET_TOKEN is not set, %s)",
             "read-only mode" if settings.read_only else "MCP_ALLOW_UNAUTHENTICATED=true",
+        )
+    if settings.confirm_destructive and settings.state_key is None and _several_workers():
+        raise RuntimeError(
+            "MCP_STATE_KEY is required with MCP_CONFIRM_DESTRUCTIVE=true and WORKERS above 1: "
+            "every worker must seal a question with the same key."
         )
     client = BunkerWebClient(settings=settings)
     prompt_catalog = load_catalog(settings)

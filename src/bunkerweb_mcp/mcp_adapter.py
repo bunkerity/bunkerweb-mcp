@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import inspect
 import json
+import secrets
+import time
 from collections.abc import Awaitable, Callable, Sequence
 from typing import Annotated, Any, Literal
 from urllib.parse import unquote
@@ -20,19 +22,29 @@ from mcp.extensions.skills.types import (
 from mcp.server import MCPServer, MethodHandler, MethodMiddleware
 from mcp.server.caching import CacheHint
 from mcp.server.context import ServerRequestContext
+from mcp.server.elicitation import AcceptedElicitation, ElicitationResult
+from mcp.server.mcpserver.context import Context
 from mcp.server.mcpserver.exceptions import ResourceError, ToolError
 from mcp.server.mcpserver.prompts.base import Message, Prompt
+from mcp.server.mcpserver.resolve import Elicit, Resolve
 from mcp.server.mcpserver.resources import FunctionResource, TextResource
+from mcp.server.request_state import (
+    AESGCMRequestStateCodec,
+    InvalidRequestState,
+    RequestStateSecurity,
+)
 from mcp.shared.exceptions import MCPError
 from mcp_types import CallToolRequestParams, CallToolResult, ListToolsResult, PaginatedRequestParams
 from mcp_types import Result as MCPResult
 from mcp_types.jsonrpc import INVALID_PARAMS
+from mcp_types.version import is_version_at_least
 from pydantic import BaseModel, Field, ValidationError
 from pydantic.fields import PydanticUndefined  # type: ignore[attr-defined]
 
 from . import __version__
 from .auth import current_caller
 from .config import Settings
+from .confirm import CONFIRMED_TOOLS, preview
 from .exceptions import (
     BunkerWebError,
     ToolExecutionError,
@@ -44,12 +56,14 @@ from .search_client import SearchMode
 from .skill_catalog import SKILL_URI_PREFIX, SkillEntry, load_operator_skills, load_skills
 from .tools import Tools
 from .tools.paging import unbounded
+from .tools.params import BunkerWebClientProtocol
 from .tools.registry import (
     SEARCH_TOOL_DESCRIPTION,
     TOOL_EFFECTS,
     argument_errors,
     effect_for,
     guard_writes,
+    may_write,
     tool_title,
 )
 
@@ -136,16 +150,80 @@ def _steering_hint(name: str, exc: Exception) -> str:
     return _HINT_DIAGNOSE
 
 
+class _Confirm(BaseModel):
+    """The form a confirmation asks the client to fill."""
+
+    confirm: bool = Field(default=False, title="Confirm", description="Tick to go ahead.")
+
+
+# First protocol revision whose ``tools/call`` carries the question in its own result.
+_ASKING_VERSION = "2026-07-28"
+# The parameter the SDK fills with the answer. It is not part of the input schema.
+_ANSWER = "confirmation"
+
+
+def _can_answer(ctx: Context) -> bool:
+    """Whether the client declared form elicitation; a bare ``elicitation: {}`` counts."""
+    capabilities = ctx.client_capabilities
+    elicitation = capabilities.elicitation if capabilities is not None else None
+    return elicitation is not None and (elicitation.form is not None or elicitation.url is None)
+
+
+def _build_ask(
+    name: str,
+    params_model: type[BaseModel],
+    client: BunkerWebClientProtocol,
+    require_caller: bool,
+) -> Callable[..., Awaitable[_Confirm | Elicit[_Confirm]]]:
+    """Return the resolver that asks before the tool ``name`` runs, or lets the call through."""
+
+    async def ask(ctx: Context, **arguments: Any) -> _Confirm | Elicit[_Confirm]:
+        go_ahead = _Confirm(confirm=True)
+        version = ctx.protocol_version
+        if version is None or not is_version_at_least(version, _ASKING_VERSION):
+            return go_ahead
+        # A retry that answers was asked: what it declares now does not undo that.
+        answering = ctx.request_state is not None or ctx.input_responses is not None
+        if not (answering or _can_answer(ctx)):
+            return go_ahead
+        # A reader and invalid arguments get their usual refusal, with no preview read.
+        if not may_write(current_caller.get(), require_caller=require_caller):
+            return go_ahead
+        try:
+            params = params_model.model_validate(arguments)
+        except ValidationError:
+            return go_ahead
+        return Elicit(await preview(name, params, client), _Confirm)
+
+    # The SDK reads the arguments to pass from the signature, and finds the Context through
+    # ``get_type_hints``, which reads ``__annotations__``.
+    context = inspect.Parameter("ctx", inspect.Parameter.KEYWORD_ONLY, annotation=Context)
+    ask.__signature__ = inspect.Signature(  # type: ignore[attr-defined]
+        [context]
+        + [
+            inspect.Parameter(field, inspect.Parameter.KEYWORD_ONLY)
+            for field in params_model.model_fields
+        ]
+    )
+    ask.__annotations__ = {"ctx": Context}
+    return ask
+
+
 def _build_tool_callable(
     *,
     name: str,
     params_model: type[BaseModel],
     description: str,
     handler: ToolHandler,
+    ask: Callable[..., Awaitable[_Confirm | Elicit[_Confirm]]] | None = None,
 ) -> Callable[..., Awaitable[dict[str, Any]]]:
-    """Return a MCPServer-compatible callable wrapping a legacy tool handler."""
+    """Return a MCPServer-compatible callable wrapping a legacy tool handler.
+
+    With ``ask``, the tool runs only once that resolver's question is accepted.
+    """
 
     async def tool_callable(**raw_kwargs: Any) -> dict[str, Any]:
+        answer = raw_kwargs.pop(_ANSWER) if ask is not None else None
         try:
             params = params_model.model_validate(raw_kwargs)
         except ValidationError as exc:
@@ -153,6 +231,11 @@ def _build_tool_callable(
             record_tool_call(name, "validation_error")
             # Not chained: the SDK would log the traceback, submitted values included.
             raise ToolError(f"{argument_errors(exc)} {_HINT_PARAMETERS}") from None
+        if ask is not None and not (
+            isinstance(answer, AcceptedElicitation) and answer.data.confirm
+        ):
+            record_tool_call(name, "declined")
+            return {"status": "declined", "message": "Nothing was changed."}
         try:
             return await handler(params)
         except ToolForbiddenError as exc:
@@ -177,6 +260,13 @@ def _build_tool_callable(
 
     tool_callable.__name__ = f"{name}_tool"
     tool_callable.__doc__ = description
+    if ask is not None:
+        # The whole outcome, not the unwrapped form: a decline is a result here, not an error.
+        annotation = Annotated[ElicitationResult[_Confirm], Resolve(ask)]
+        parameters.append(
+            inspect.Parameter(_ANSWER, inspect.Parameter.KEYWORD_ONLY, annotation=annotation)
+        )
+        tool_callable.__annotations__ = {_ANSWER: annotation, "return": dict[str, Any]}
     # Synthesize an annotated signature so MCPServer can emit accurate JSON schema.
     tool_callable.__signature__ = inspect.Signature(parameters, return_annotation=dict[str, Any])  # type: ignore[attr-defined]
     return tool_callable
@@ -296,6 +386,54 @@ class _CallerMiddleware(MethodMiddleware):
         return result
 
 
+def _principal(ctx: ServerRequestContext[Any, Any]) -> str | None:
+    """Who a question is bound to; None on stdio, where there is one caller."""
+    caller = current_caller.get()
+    return caller.principal() if caller else None
+
+
+#: How long a question can be answered, in seconds.
+_QUESTION_TTL = 600.0
+
+
+class _SingleUseCodec(AESGCMRequestStateCodec):
+    """Open each sealed question once, in this process.
+
+    The SDK checks the caller and the arguments after this, so a refused attempt uses the
+    question up too.
+    """
+
+    def __init__(self, key: bytes, ttl: float) -> None:
+        super().__init__([key])
+        self._ttl = ttl
+        self._used: dict[str, float] = {}
+
+    def unseal(self, token: str) -> bytes:
+        payload = super().unseal(token)
+        now = time.monotonic()
+        # Forgotten once expired: the SDK refuses those by their age.
+        self._used = {used: end for used, end in self._used.items() if end > now}
+        if token in self._used:
+            raise InvalidRequestState("already used")
+        self._used[token] = now + self._ttl
+        return payload
+
+
+def _state_security(settings: Settings) -> RequestStateSecurity:
+    """Seal the question so that only the same caller can answer it.
+
+    Raises:
+        RuntimeError: MCP_STATE_KEY is too short. The message does not show it.
+    """
+    configured = settings.get_state_key()
+    key = configured.encode("utf-8", "surrogateescape") if configured else secrets.token_bytes(32)
+    if len(key) < 32:
+        raise RuntimeError("MCP_STATE_KEY must be at least 32 bytes.")
+    return RequestStateSecurity(
+        codec=_SingleUseCodec(key, _QUESTION_TTL), ttl=_QUESTION_TTL, bind_principal=_principal
+    )
+
+
 def create_fastmcp_server(settings: Settings, tools: Tools) -> MCPServer:
     """Instantiate and populate a MCPServer server instance."""
 
@@ -312,6 +450,8 @@ def create_fastmcp_server(settings: Settings, tools: Tools) -> MCPServer:
         instructions=_build_instructions(settings, with_skills=bool(skills)),
         cache_hints=dict.fromkeys(LIST_METHODS, LIST_CACHE_HINT),
         extensions=[_skills_extension(skills)] if skills else [],
+        # None keeps the SDK's own per-process key, as before.
+        request_state_security=_state_security(settings) if settings.confirm_destructive else None,
         # An unknown name is not recorded: it must not become a metric label.
         middleware=[
             _CallerMiddleware(lambda name: server._tool_manager.get_tool(name) is not None)
@@ -321,11 +461,15 @@ def create_fastmcp_server(settings: Settings, tools: Tools) -> MCPServer:
     # Register all tools from the tools registry
     for name, params_model, handler, description, prompt_text in tools.iter_registered():
         effect = effect_for(name)
+        ask = None
+        if settings.confirm_destructive and name in CONFIRMED_TOOLS:
+            ask = _build_ask(name, params_model, tools.client, tools.require_caller)
         tool_fn = _build_tool_callable(
             name=name,
             params_model=params_model,
             description=description,
             handler=handler,
+            ask=ask,
         )
         server.add_tool(
             tool_fn,

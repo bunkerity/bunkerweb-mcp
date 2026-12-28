@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any, ParamSpec, TypeVar
 from mcp.types import ToolAnnotations
 from pydantic import ValidationError
 
-from ..auth import current_caller
+from ..auth import Caller, current_caller
 from ..exceptions import (
     BunkerWebError,
     ToolExecutionError,
@@ -253,6 +253,11 @@ P = ParamSpec("P")
 R = TypeVar("R")
 
 
+def may_write(caller: Caller | None, *, require_caller: bool) -> bool:
+    """Whether this caller may run a write tool; None is stdio, or an HTTP server's lapse."""
+    return not require_caller if caller is None else caller.can_write
+
+
 def guard_writes(
     name: str, handler: Callable[P, Awaitable[R]], *, require_caller: bool
 ) -> Callable[P, Awaitable[R]]:
@@ -269,11 +274,9 @@ def guard_writes(
 
     @functools.wraps(handler)
     async def guarded(*args: P.args, **kwargs: P.kwargs) -> R:
-        if not effect_for(name).read_only:
-            caller = current_caller.get()
-            allowed = not require_caller if caller is None else caller.can_write
-            if not allowed:
-                raise ToolForbiddenError(f"This caller is read-only: {name} needs write access.")
+        read_only = effect_for(name).read_only
+        if not (read_only or may_write(current_caller.get(), require_caller=require_caller)):
+            raise ToolForbiddenError(f"This caller is read-only: {name} needs write access.")
         return await handler(*args, **kwargs)
 
     return guarded
@@ -444,6 +447,11 @@ class Tools:
             )
             for name, (model, handler) in self._registry.items()
         }
+
+    @property
+    def client(self) -> BunkerWebClientProtocol:
+        """The BunkerWeb client, for reads that must not come from the cache."""
+        return self._client
 
     def _wrap(
         self, handler: Callable[[BunkerWebClientProtocol, Any], Awaitable[dict[str, Any]]]

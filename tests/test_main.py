@@ -37,6 +37,8 @@ class StubSettings(SimpleNamespace):
     oidc_issuer: str | None = None
     oidc_audience: str | None = None
     public_url: str | None = None
+    confirm_destructive: bool = False
+    state_key: str | None = None
 
     def get_websocket_token(self) -> str | None:
         """Get WebSocket token value for testing."""

@@ -83,6 +83,10 @@ services:
       MCP_OIDC_READ_VALUES:
       MCP_OIDC_WRITE_VALUES:
       MCP_OIDC_SCOPES:
+      # Passed through only when set: ask before destructive tools, and the key that seals the
+      # question (at least 32 bytes; required with WORKERS above 1).
+      MCP_CONFIRM_DESTRUCTIVE:
+      MCP_STATE_KEY:
       BUNKERWEB_LOG_LEVEL: INFO
       # Runtime log tools require a shared read-only log mount (and the token above):
       # BUNKERWEB_LOGS_PATH: /var/log/bunkerweb

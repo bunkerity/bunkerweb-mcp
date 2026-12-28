@@ -22,6 +22,10 @@ services:
       - MCP_OIDC_READ_VALUES
       - MCP_OIDC_WRITE_VALUES
       - MCP_OIDC_SCOPES
+      # Passed through only when set: ask before destructive tools, and the key that seals the
+      # question (at least 32 bytes; required with WORKERS above 1).
+      - MCP_CONFIRM_DESTRUCTIVE
+      - MCP_STATE_KEY
       # DNS-rebinding protection stays on; add any other Host clients use (and its port) to this list
       - MCP_ALLOWED_HOSTS=localhost,localhost:8080,127.0.0.1,127.0.0.1:8080,bw-mcp,bw-mcp:8080
       # To enable log tools, also set BUNKERWEB_LOGS_PATH=/var/log/bunkerweb
