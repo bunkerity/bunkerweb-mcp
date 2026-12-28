@@ -3,7 +3,7 @@
 # Lightweight MCP server image (no ML dependencies)
 # Search is handled by a separate bunkerweb-search-service
 
-FROM python:3.14-slim@sha256:a2b82f3c48559aa0a8446d9af49826b6e2b2016f4cd2afabfe6013ec53729170 AS builder
+FROM python:3.14-slim@sha256:6d1ef73b35eb9aa9e2e268517bc82e2e8ec7a74dbac397b46c70b020331084d0 AS builder
 
 ENV PIP_DISABLE_PIP_VERSION_CHECK=1 \
     PYTHONDONTWRITEBYTECODE=1 \
@@ -21,7 +21,7 @@ RUN pip install --no-cache-dir --require-hashes --no-deps -r requirements-build.
     pip wheel --no-cache-dir --no-deps --no-build-isolation --wheel-dir /wheels .
 
 # Runtime stage
-FROM python:3.14-slim@sha256:a2b82f3c48559aa0a8446d9af49826b6e2b2016f4cd2afabfe6013ec53729170 AS runtime
+FROM python:3.14-slim@sha256:6d1ef73b35eb9aa9e2e268517bc82e2e8ec7a74dbac397b46c70b020331084d0 AS runtime
 
 LABEL io.modelcontextprotocol.server.name="io.github.bunkerity/bunkerweb-mcp"
 
@@ -31,9 +31,6 @@ ENV PIP_DISABLE_PIP_VERSION_CHECK=1 \
     PIP_NO_CACHE_DIR=1
 
 WORKDIR /app
-
-# Fix CVEs
-RUN apt-get update && apt-get install -y --no-install-recommends apt libapt-pkg7.0 libpcre2-8-0 libzstd1 zlib1g && rm -rf /var/lib/apt/lists/* # still shipped vulnerable by the base image: pcre2 10.46-1~deb13u2 -> 10.46-1~deb13u3 (CVE-2026-103111), apt and libapt-pkg7.0 3.0.3 -> 3.0.4 (CVE-2026-109518), libzstd1 1.5.7+dfsg-1 -> 1.5.7+dfsg-1+deb13u1 (CVE-2026-124851), zlib1g 1:1.3.dfsg+really1.3.1-1+b1 -> 1:1.3.dfsg+really1.3.1-1+deb13u1 (CVE-2026-85091)
 
 # Install Python packages from builder
 COPY --from=builder /wheels /wheels
