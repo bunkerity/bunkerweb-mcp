@@ -1,0 +1,80 @@
+src/bunkerweb_mcp/tools/registry.py
+  s_d838beaea13cc3::t_5810715e511dba 5,9,12-13,16-21,252-289,300,302,438-439,441-444,517-519
+  s_a3c13f5fe77356::t_cd28a4bd0c18d6 14
+  s_ab83a254f9437d::t_5f9f183dca0211 15
+  s_ab83a254f9437d::t_ff461592515dc2 520-522,527
+src/bunkerweb_mcp/config.py
+  s_5a996c8518b608::t_bc3a38194efd6c 64-69,176-180,251-261
+  s_ab83a254f9437d::t_5cf869ec104eef 262-263
+src/bunkerweb_mcp/main.py
+  s_d838beaea13cc3::t_aceea1b5514bd1 9,24,27,29,45-49,52-53,55,60-61,75,137,157-165,171-183,185-190,198,233-239,294,308-309,328-330
+  s_5a996c8518b608::t_bc3a38194efd6c 50
+  s_ab83a254f9437d::t_ac4388d42464c1 331-334,338-341,423-431
+tests/test_main.py
+  s_d838beaea13cc3::t_aceea1b5514bd1 46-49,53,162-167
+tests/test_callers.py
+  s_d838beaea13cc3::t_16634be0630cb2 1-93,96-111,113-315,317-499,501-635,638-653
+  s_d838beaea13cc3::t_dcf53a614dc510 94-95
+  s_d838beaea13cc3::t_aceea1b5514bd1 112
+  s_d838beaea13cc3::t_5810715e511dba 500
+  s_d838beaea13cc3::t_3c8f2d896994f3 316
+  s_ab83a254f9437d::t_6c9a05b9008459 636-637
+src/bunkerweb_mcp/mcp_adapter.py
+  s_a3c13f5fe77356::t_cd28a4bd0c18d6 20,27-28,34,36-42,47-54,151,153-155,158-159,223-224,259-298,315-318,354,521,631-634
+  s_ab83a254f9437d::t_9ebb73611f3271 635-637
+src/bunkerweb_mcp/auth.py
+  s_d838beaea13cc3::t_a9e2057b7a9505 1-5,7-8,10,12-48,50-75,79-89,100-132
+  s_d838beaea13cc3::t_5810715e511dba 49
+  s_5a996c8518b608::t_bc3a38194efd6c 6,9,11,76-78,90-99
+src/bunkerweb_mcp/metrics.py
+  s_a3c13f5fe77356::t_cd28a4bd0c18d6 11,14,19-22,87-118,142-144
+  s_a3c13f5fe77356::t_080f8c0fa24b8e 146
+deploy/prometheus/alerts.test.yml
+  s_d838beaea13cc3::t_a2b3b047d5632f 107-137
+deploy/prometheus/alerts.yml
+  s_d838beaea13cc3::t_7a2ff9e798482e 11,13
+src/bunkerweb_mcp/exceptions.py
+  s_ab83a254f9437d::t_2615341adda092 24-30
+tests/test_api.py
+  s_d838beaea13cc3::t_5002754afe2c01 11-12
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "9fb8eb39046000e83584e1c69c08673f883f689d",
+  "prompts": {},
+  "sessions": {
+    "s_5a996c8518b608": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "63949b22-42eb-4b82-adb0-7fe3b4040604",
+        "model": "claude-sonnet-5-6"
+      },
+      "human_author": "TheophileDiot <tdiot@bunkerity.com>"
+    },
+    "s_a3c13f5fe77356": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "4daa4cd4-79e5-4db7-8b3a-1ff1cf565aee",
+        "model": "claude-sonnet-5-6"
+      },
+      "human_author": "TheophileDiot <tdiot@bunkerity.com>"
+    },
+    "s_ab83a254f9437d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "70bd81e1-988e-4f1a-8991-d1b8bd5bfc52",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "TheophileDiot <tdiot@bunkerity.com>"
+    },
+    "s_d838beaea13cc3": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "210d2baa-c6c7-4e5a-8c15-31f0a747a9f8",
+        "model": "claude-sonnet-5-6"
+      },
+      "human_author": "TheophileDiot <tdiot@bunkerity.com>"
+    }
+  }
+}
