@@ -47,7 +47,10 @@ class Settings(BaseSettings):
     )
     max_retries: PositiveInt = Field(
         default=3,
-        description="Maximum number of retries for transient HTTP errors.",
+        description=(
+            "Attempts per request on transient errors, the first included. A write is sent "
+            "again only if it never reached BunkerWeb."
+        ),
         alias="BUNKERWEB_MAX_RETRIES",
     )
     retry_backoff_initial: float = Field(

@@ -1,6 +1,8 @@
+import logging
 import os
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
@@ -111,8 +113,96 @@ async def test_log_tools_are_opt_in_and_reject_unknown_sources(tmp_path: Path) -
 
 @pytest.mark.asyncio
 async def test_logs_list_reports_missing_configured_directory(tmp_path: Path) -> None:
-    with pytest.raises(FileNotFoundError, match="logs directory not found"):
+    with pytest.raises(ToolExecutionError, match="Cannot read the BunkerWeb logs directory"):
         await LogReader(tmp_path / "missing").list_logs(EmptyParams())
+
+
+def _refuse(monkeypatch: pytest.MonkeyPatch, method: str, name: str, error: type[OSError]) -> None:
+    """Make one ``Path`` method fail for one file name, which works as root too."""
+    original = getattr(Path, method)
+
+    def refuse(self: Path, *args: Any, **kwargs: Any) -> Any:
+        if self.name == name:
+            raise error(13, "refused", str(self))
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, method, refuse)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("method", ["iterdir", "is_dir"])
+async def test_logs_skip_a_subfolder_that_cannot_be_listed(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    method: str,
+) -> None:
+    _write(tmp_path / "error.log", b"line\n")
+    _write(tmp_path / "letsencrypt" / "certbot.log", b"line\n")
+    _refuse(monkeypatch, method, "letsencrypt", PermissionError)
+    reader = LogReader(tmp_path)
+
+    listed = await reader.list_logs(EmptyParams())
+    read = await reader.read_logs(LogsReadParams(source="error.log"))
+
+    assert [item["source"] for item in listed["data"]] == ["error.log"]
+    assert read["lines"] == ["line"]
+    warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+    assert warnings == [f"Skipping the log folder {tmp_path / 'letsencrypt'}: PermissionError"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("method", "error"),
+    [("is_file", PermissionError), ("stat", FileNotFoundError), ("is_symlink", OSError)],
+)
+async def test_logs_skip_an_entry_that_cannot_be_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, method: str, error: type[OSError]
+) -> None:
+    _write(tmp_path / "error.log", b"line\n")
+    _write(tmp_path / "rotated.log", b"line\n")
+    _refuse(monkeypatch, method, "rotated.log", error)
+
+    listed = await LogReader(tmp_path).list_logs(EmptyParams())
+
+    assert [item["source"] for item in listed["data"]] == ["error.log"]
+
+
+@pytest.mark.asyncio
+async def test_logs_say_what_to_fix_when_the_main_folder_cannot_be_listed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _write(tmp_path / "error.log", b"line\n")
+    reader = LogReader(tmp_path)
+    _refuse(monkeypatch, "iterdir", tmp_path.name, PermissionError)
+
+    with pytest.raises(ToolExecutionError) as caught:
+        await reader.list_logs(EmptyParams())
+
+    assert str(caught.value) == (
+        f"Cannot read the BunkerWeb logs directory {tmp_path.resolve()} (PermissionError): check "
+        "BUNKERWEB_LOGS_PATH and that the server's user may read and enter it."
+    )
+
+
+@pytest.mark.asyncio
+async def test_logs_read_reports_a_file_it_cannot_open(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _write(tmp_path / "error.log", b"line\n")
+
+    def refuse(path: Any, *args: Any, **kwargs: Any) -> int:
+        raise PermissionError(13, "refused", str(path))
+
+    monkeypatch.setattr(os, "open", refuse)
+
+    with pytest.raises(ToolExecutionError) as caught:
+        await LogReader(tmp_path).read_logs(LogsReadParams(source="error.log"))
+
+    assert str(caught.value) == (
+        "Cannot open log source error.log (PermissionError): check that the server's user may "
+        "read the file."
+    )
 
 
 SECRET = "s3cr3t-Value_9"

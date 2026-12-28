@@ -287,13 +287,16 @@ def _stop_instances(
         hosts = [str(row.get("hostname")) for row in _rows(await client.list_instances())]
         if not hosts or (hostname is not None and hostname not in hosts):
             raise ValueError("No such instance")
-        until = "no traffic until restarted outside this API."
+        again = "no tool here can start"
         if hostname is not None:
             total = _count(len(hosts), "registered instance")
-            return f"{target} It is 1 of {total} and serves {until}"
-        they = "It serves" if len(hosts) == 1 else "They serve"
+            return f"{target} It is 1 of {total}. It stops serving traffic and {again} it again."
+        they, them = ("It stops", "it") if len(hosts) == 1 else ("They stop", "them")
         count = _count(len(hosts), "instance")
-        return f"{target} That is {count}: {_listed(hosts)}. {they} {until}"
+        return (
+            f"{target} That is {count}: {_listed(hosts)}. "
+            f"{they} serving traffic and {again} {them} again."
+        )
 
     return target, details
 

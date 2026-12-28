@@ -4,7 +4,7 @@ import asyncio
 import logging
 import sys
 
-from .client import BunkerWebClient
+from .client import BunkerWebClient, split_credentials
 from .config import get_settings
 from .mcp_adapter import create_fastmcp_server
 from .prompt_catalog import load_catalog
@@ -21,7 +21,7 @@ async def run_stdio() -> None:
     configure_logging(settings.log_level)
 
     LOGGER.info("Starting BunkerWeb MCP server in stdio mode")
-    LOGGER.info(f"Target API: {settings.bunkerweb_base_url}")
+    LOGGER.info(f"Target API: {split_credentials(str(settings.bunkerweb_base_url))[0]}")
 
     client = BunkerWebClient(settings=settings)
     prompt_catalog = load_catalog(settings)

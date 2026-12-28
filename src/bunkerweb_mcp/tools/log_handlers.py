@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import re
 import stat
@@ -13,6 +14,9 @@ from typing import Any
 from ..exceptions import ToolExecutionError
 from ..redaction import REDACTED
 from .params import EmptyParams, LogsReadParams
+
+LOGGER = logging.getLogger(__name__)
+_UNLISTABLE: set[Path] = set()  # subfolders already warned about
 
 MAX_SCAN_BYTES = 1024 * 1024
 MAX_CONTENT_BYTES = 64 * 1024
@@ -69,32 +73,47 @@ class LogReader:
         self._root = root.expanduser().resolve()
 
     def _inventory(self) -> dict[str, tuple[Path, os.stat_result]]:
-        if not self._root.is_dir():
-            raise FileNotFoundError(f"BunkerWeb logs directory not found: {self._root}")
-
         files: dict[str, tuple[Path, os.stat_result]] = {}
-        directories = [self._root]
-        letsencrypt = self._root / "letsencrypt"
-        if letsencrypt.is_dir():
-            directories.append(letsencrypt)
-
-        for directory in directories:
-            for path in directory.iterdir():
-                if (
-                    path.is_symlink()
-                    or path.name.endswith(".gz")
-                    or LOG_NAME.fullmatch(path.name) is None
-                    or not path.is_file()
-                ):
-                    continue
-                resolved = path.resolve(strict=True)
-                if not resolved.is_relative_to(self._root):
-                    continue
-                file_stat = resolved.stat()
+        for directory in (self._root, self._root / "letsencrypt"):
+            for path in self._entries(directory):
+                try:
+                    if (
+                        path.is_symlink()
+                        or path.name.endswith(".gz")
+                        or LOG_NAME.fullmatch(path.name) is None
+                        or not path.is_file()
+                    ):
+                        continue
+                    resolved = path.resolve(strict=True)
+                    if not resolved.is_relative_to(self._root):
+                        continue
+                    file_stat = resolved.stat()
+                except OSError:
+                    continue  # rotated away since the listing, or not readable
                 if not stat.S_ISREG(file_stat.st_mode):
                     continue
                 files[resolved.relative_to(self._root).as_posix()] = (resolved, file_stat)
         return files
+
+    def _entries(self, directory: Path) -> list[Path]:
+        """List a log folder. Only the main one must be readable."""
+        try:
+            if directory != self._root and not directory.is_dir():
+                return []
+            # A folder may be listable but not searchable: then no entry could be read.
+            os.stat(os.path.join(directory, "."))
+            return list(directory.iterdir())
+        except OSError as exc:
+            if directory == self._root:
+                raise ToolExecutionError(
+                    f"Cannot read the BunkerWeb logs directory {self._root} "
+                    f"({type(exc).__name__}): check BUNKERWEB_LOGS_PATH and that the server's "
+                    "user may read and enter it."
+                ) from exc
+            if directory not in _UNLISTABLE:
+                _UNLISTABLE.add(directory)
+                LOGGER.warning("Skipping the log folder %s: %s", directory, type(exc).__name__)
+            return []
 
     async def list_logs(self, params: EmptyParams) -> dict[str, Any]:
         """List readable active and uncompressed rotated logs."""
@@ -124,7 +143,13 @@ class LogReader:
             raise ToolExecutionError(f"Unknown log source: {params.source}")
         path, _ = entry
 
-        descriptor = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+        try:
+            descriptor = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+        except OSError as exc:
+            raise ToolExecutionError(
+                f"Cannot open log source {params.source} ({type(exc).__name__}): "
+                "check that the server's user may read the file."
+            ) from exc
         with os.fdopen(descriptor, "rb") as log_file:
             file_stat = os.fstat(log_file.fileno())
             if not stat.S_ISREG(file_stat.st_mode):

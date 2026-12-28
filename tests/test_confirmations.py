@@ -450,15 +450,15 @@ CASES: list[tuple[str, dict[str, Any], str, str]] = [
     (
         "stop_instances",
         {"hostname": "bw-1"},
-        "Stop instance bw-1? It is 1 of 3 registered instances and serves no traffic until "
-        "restarted outside this API.",
+        "Stop instance bw-1? It is 1 of 3 registered instances. It stops serving traffic and "
+        "no tool here can start it again.",
         "Stop instance bw-1?",
     ),
     (
         "stop_instances",
         {"all": True},
-        "Stop every instance? That is 3 instances: bw-1, bw-2, bw-3. They serve no traffic "
-        "until restarted outside this API.",
+        "Stop every instance? That is 3 instances: bw-1, bw-2, bw-3. They stop serving "
+        "traffic and no tool here can start them again.",
         "Stop every instance?",
     ),
     (

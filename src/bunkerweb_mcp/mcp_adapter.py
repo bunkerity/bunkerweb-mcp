@@ -60,9 +60,11 @@ from .tools.params import BunkerWebClientProtocol
 from .tools.registry import (
     SEARCH_TOOL_DESCRIPTION,
     TOOL_EFFECTS,
+    UNCONFIRMED_WRITE_HINT,
     argument_errors,
     effect_for,
     guard_writes,
+    may_have_applied,
     may_write,
     tool_title,
 )
@@ -131,11 +133,14 @@ _UPDATE_TOOL_FOR = {
 def _steering_hint(name: str, exc: Exception) -> str:
     """Return one static sentence telling the agent what to do after this failure.
 
-    It depends only on the HTTP status and the tool name, never on upstream text, so it
-    survives ``BUNKERWEB_REDACT_SECRETS``, which withholds the upstream message.
+    It depends only on the HTTP status (or the lack of an answer) and the tool name, never on
+    upstream text, so it survives ``BUNKERWEB_REDACT_SECRETS``, which withholds the upstream
+    message.
     """
     if isinstance(exc, ToolValidationError):
         return _HINT_PARAMETERS
+    if may_have_applied(name, exc):
+        return UNCONFIRMED_WRITE_HINT
     status = exc.status if isinstance(exc, BunkerWebError) else None
     if status in (400, 422):
         return _HINT_PARAMETERS

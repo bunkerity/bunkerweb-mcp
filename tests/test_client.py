@@ -1069,8 +1069,10 @@ async def test_request_propagates_server_error(monkeypatch: pytest.MonkeyPatch) 
 
     monkeypatch.setattr(client.client, "request", AsyncMock(side_effect=fake_request))
 
-    with pytest.raises(httpx.HTTPStatusError):
+    with pytest.raises(BunkerWebError, match="^BunkerWeb answered 502: fail$") as caught:
         await client._request("GET", "/error")
+    assert caught.value.status == 502
+    assert isinstance(caught.value.__cause__, httpx.HTTPStatusError)
 
     await client.close()
 

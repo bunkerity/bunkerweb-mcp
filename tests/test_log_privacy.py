@@ -233,9 +233,10 @@ def test_default_level_logs_no_argument_or_token(
         if record["logger"] == "mcp.server.mcpserver.server"
     ]
     assert {record["level"] for record in crashes} == {"ERROR"}
-    errors = " ".join(record["error_type"] for record in crashes)
-    for kind in ("HTTPStatusError", "RemoteProtocolError", "ValidationError"):
-        assert kind in errors
+    assert "ValidationError" in " ".join(record["error_type"] for record in crashes)
+    # A BunkerWeb failure is an expected one: the client's line names it.
+    assert "BunkerWeb API GET /services answered 500" in logs
+    assert "BunkerWeb API GET /services failed: RemoteProtocolError" in logs
     assert all("client.py" in record["traceback_frames"] for record in crashes)
     if transport == "http":
         for line in ('"POST /rpc HTTP/1.1"', '"WebSocket /ws" [accepted]'):
@@ -248,7 +249,7 @@ def test_debug_level_keeps_the_detail(transport: str, upstream: str, tmp_path: P
 
     assert f"HTTP Request: GET {upstream}/services/{ARG}-ok" in logs
     assert "Tool 'get_service' failed" in logs
-    assert f"Server error '500 Internal Server Error' for url '{upstream}/services/{ARG}" in logs
+    assert f"HTTP Request: GET {upstream}/services/{ARG}-500" in logs
     # A token in a query string is never worth logging.
     assert FULL not in logs and READ not in logs
 

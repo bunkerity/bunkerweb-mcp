@@ -27,7 +27,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 from . import __version__
 from .auth import Authenticator, AuthRefused, Caller, as_caller
-from .client import BunkerWebClient
+from .client import BunkerWebClient, split_credentials
 from .config import Settings, get_settings
 from .exceptions import ToolExecutionError, ToolForbiddenError, ToolValidationError
 from .mcp_adapter import create_fastmcp_server
@@ -37,7 +37,7 @@ from .prompt_catalog import load_catalog
 from .rate_limiter import WebSocketRateLimiter
 from .redaction import policy_from_settings
 from .tools import Tools
-from .tools.registry import effect_for
+from .tools.registry import UNCONFIRMED_WRITE_HINT, effect_for, is_write
 from .tracing import setup_tracing
 from .utils.logging import configure_logging
 
@@ -197,6 +197,12 @@ def create_app() -> FastAPI:
         raise RuntimeError(
             "MCP_STATE_KEY is required with MCP_CONFIRM_DESTRUCTIVE=true and WORKERS above 1: "
             "every worker must seal a question with the same key."
+        )
+    # Only these two make a reader: the full token writes, and no credential is warned above.
+    if (settings.get_read_token() or oidc) and not settings.redact_secrets:
+        LOGGER.warning(
+            "Readers can read passwords, private keys and BunkerWeb's own API token, some of "
+            "which allow writes by another way; set BUNKERWEB_REDACT_SECRETS=true"
         )
     client = BunkerWebClient(settings=settings)
     prompt_catalog = load_catalog(settings)
@@ -576,13 +582,16 @@ def create_app() -> FastAPI:
                         message_payload["prompt"] = prompt_text
                     await ws.send_text(json.dumps(message_payload))
                 except TimeoutError:
+                    message = "Tool execution exceeded 25s"
+                    if is_write(tool_name):
+                        message = f"{message}. {UNCONFIRMED_WRITE_HINT}"
                     await ws.send_text(
                         json.dumps(
                             {
                                 "id": request_id,
                                 "error": {
                                     "code": "timeout",
-                                    "message": "Tool execution exceeded 25s",
+                                    "message": message,
                                 },
                             }
                         )
@@ -669,7 +678,8 @@ def create_app() -> FastAPI:
         # Check BunkerWeb API
         try:
             async with httpx.AsyncClient() as http_client:
-                response = await http_client.get(f"{settings.bunkerweb_base_url}/ping", timeout=5.0)
+                url, auth = split_credentials(str(settings.bunkerweb_base_url).rstrip("/"))
+                response = await http_client.get(f"{url}/ping", auth=auth, timeout=5.0)
                 checks["bunkerweb_api"] = response.status_code == 200
         except Exception:  # noqa: S110
             pass

@@ -4,9 +4,13 @@
 class BunkerWebError(Exception):
     """Base exception for BunkerWeb client errors."""
 
-    def __init__(self, message: str, *, status: int | None = None) -> None:
+    def __init__(
+        self, message: str, *, status: int | None = None, unanswered: bool = False
+    ) -> None:
         super().__init__(message)
         self.status = status
+        # The request may have reached BunkerWeb and no answer came back.
+        self.unanswered = unanswered
 
 
 class ToolValidationError(Exception):

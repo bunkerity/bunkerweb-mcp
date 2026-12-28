@@ -12,6 +12,7 @@ from mcp.types import ToolAnnotations
 from pydantic import ValidationError
 
 from ..auth import Caller, current_caller
+from ..cache import invalidate_cache
 from ..exceptions import (
     BunkerWebError,
     ToolExecutionError,
@@ -91,7 +92,7 @@ TOOL_DESCRIPTIONS: dict[str, str] = {
     "diagnose_bunkerweb": "Read-only report on the connected BunkerWeb: API reachability, authentication, version, MULTISITE and instance counts; service (a service ID) adds its existence, draft state and setting owners. A failed check shows as FAIL or null, not an error. Use ping_api for a bare probe.",
     "list_instances": "List every registered BunkerWeb instance (hostname, name, port, method, status, last_seen). Cached up to 60 s. This is registration data, not a live check: use ping_instances for reachability, get_instance for one host.",
     "ping_instances": "Ping one instance (hostname) or every registered instance (hostname omitted) and return each answer; BunkerWeb replies 502 if any ping fails. Read-only. Use list_instances for registration data without pinging.",
-    "stop_instances": f"Stop one instance (hostname) or every registered instance (all=true), never both; stopped instances serve no traffic until restarted outside this API. 502 if a stop is not acknowledged. Use reload_instances to apply config instead. {DIRECT_PHRASE}",
+    "stop_instances": f"Stop one instance (hostname) or every registered instance (all=true), never both; a stopped instance serves no traffic and no tool here can start it again. 502 if a stop is not acknowledged. Use reload_instances to apply config instead. {DIRECT_PHRASE}",
     "get_instance": "Fetch one registered instance by hostname (name, ports, server_name, method, status, last_seen); 404 if unknown. Cached up to 60 s. Use list_instances to find hostnames, ping_instances to test reachability.",
     "create_instance": f"Register an instance (hostname may carry a scheme and port, https://host:5443). Name defaults to 'manual instance', method to api; fails if it exists. Use update_instance to change one. {SAVED_PHRASE}",
     "update_instance": f"Change a registered instance's name, ports, HTTPS flag, server_name or method; omitted fields keep their value. Unknown or read-only instances are rejected. Use create_instance for a new host. {SAVED_PHRASE}",
@@ -253,6 +254,27 @@ P = ParamSpec("P")
 R = TypeVar("R")
 
 
+UNCONFIRMED_WRITE_HINT = (
+    "Hint: the change may have been applied, fully or in part; "
+    "read the current state before trying again."
+)
+
+
+def is_write(name: str) -> bool:
+    """Whether a failed call of this tool can leave something changed in BunkerWeb."""
+    # create_api_token only hands out a token: nothing is stored.
+    return not effect_for(name).read_only and name != "create_api_token"
+
+
+def may_have_applied(name: str, exc: Exception) -> bool:
+    """Whether BunkerWeb failed a write without saying that nothing changed: 5xx or no answer."""
+    return (
+        isinstance(exc, BunkerWebError)
+        and is_write(name)
+        and (exc.unanswered or (exc.status or 0) >= 500)
+    )
+
+
 def may_write(caller: Caller | None, *, require_caller: bool) -> bool:
     """Whether this caller may run a write tool; None is stdio, or an HTTP server's lapse."""
     return not require_caller if caller is None else caller.can_write
@@ -261,7 +283,7 @@ def may_write(caller: Caller | None, *, require_caller: bool) -> bool:
 def guard_writes(
     name: str, handler: Callable[P, Awaitable[R]], *, require_caller: bool
 ) -> Callable[P, Awaitable[R]]:
-    """Refuse a write tool to a caller that may only read.
+    """Refuse a write tool to a caller that may only read; drop cached reads if a write fails.
 
     Args:
         name: Registered tool name; an unknown one counts as a write.
@@ -277,7 +299,13 @@ def guard_writes(
         read_only = effect_for(name).read_only
         if not (read_only or may_write(current_caller.get(), require_caller=require_caller)):
             raise ToolForbiddenError(f"This caller is read-only: {name} needs write access.")
-        return await handler(*args, **kwargs)
+        try:
+            return await handler(*args, **kwargs)
+        except BaseException:  # a timeout cancels the call
+            # A failed write may still have changed BunkerWeb: the next read must ask it.
+            if not read_only:
+                await invalidate_cache("all")
+            raise
 
     return guarded
 
@@ -531,7 +559,8 @@ class Tools:
             try:
                 return await handler(params)
             except BunkerWebError as exc:
-                raise ToolExecutionError(str(exc)) from exc
+                hint = f" {UNCONFIRMED_WRITE_HINT}" if may_have_applied(name, exc) else ""
+                raise ToolExecutionError(f"{exc}{hint}") from exc
             except (ToolValidationError, ToolExecutionError, ToolForbiddenError):
                 raise
             except Exception as exc:  # noqa: BLE001 - ensure consistent tool errors

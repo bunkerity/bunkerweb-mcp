@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import logging
 import time
 from collections.abc import Iterable
+from functools import partial
 from http import HTTPStatus
 from typing import Any, TypeVar
 from urllib.parse import quote
@@ -45,11 +47,23 @@ from .schemas.services import (
     ServiceUpdateRequest,
 )
 
+LOGGER = logging.getLogger(__name__)
 T = TypeVar("T", bound=ApiResponse)
 R = TypeVar("R")
 
 
-def _is_retryable(exc: BaseException) -> bool:
+# The request never left, so sending it again cannot repeat a change.
+_NOT_SENT = (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout)
+_NO_ANSWER = "BunkerWeb's API could not be reached or did not answer in time."
+_MAX_DETAIL = 1000
+
+
+def _is_retryable(exc: BaseException, *, repeatable: bool) -> bool:
+    """Retry anything transient if the request may be repeated, else only if it was not sent."""
+    if isinstance(exc, _NOT_SENT):
+        return True
+    if not repeatable:
+        return False
     if isinstance(exc, httpx.HTTPStatusError):
         response = getattr(exc, "response", None)
         if response is None:
@@ -73,6 +87,110 @@ def _bans_502_message(status: str | None, detail: str | None) -> str:
 def _is_host_entry(value: Any) -> bool:
     """A per-instance entry carries its own string ``status`` (ApiCaller.send_to_apis)."""
     return isinstance(value, dict) and isinstance(value.get("status"), str)
+
+
+# A ban row in BunkerWeb 1.6 (bw/lua/bunkerweb/banlease.lua).
+_BAN_FIELDS = frozenset(
+    {"ip", "reason", "service", "date", "country"}
+    | {"ban_scope", "exp", "permanent", "kind", "reason_data"}
+)
+
+
+def _ban_rows(value: Any) -> list[dict[str, Any]]:
+    """The ban rows of a list, filtered by name so that text put beside a ban does not pass."""
+    if not isinstance(value, list):
+        return []
+    return [
+        {key: field for key, field in row.items() if key in _BAN_FIELDS}
+        for row in value
+        if isinstance(row, dict) and "ip" in row
+    ]
+
+
+def _successes_and_errors(value: Any) -> dict[str, Any] | None:
+    """The instance entries of a map: a successful one with its bans, any other as a bare error."""
+    if not isinstance(value, dict):
+        return None
+    entries = {
+        host: {"status": "success", "data": _ban_rows(entry.get("data"))}
+        if entry["status"].lower() == "success"
+        else {"status": "error"}
+        for host, entry in value.items()
+        if _is_host_entry(entry)
+    }
+    return entries or None
+
+
+def _without_upstream_text(payload: Any) -> Any:
+    """Cut a failed answer on the ban list down to statuses and the bans that came with it.
+
+    An allow-list, so that a field not known here does not pass.
+    """
+    failed = {"status": "error"}
+    if not isinstance(payload, dict):
+        return failed
+    if not _is_status_envelope(payload):
+        return _successes_and_errors(payload) or failed
+    data = payload.get("data")
+    data = _ban_rows(data) if isinstance(data, list) else _successes_and_errors(data)
+    if data is None:
+        return failed
+    # "success" beside a 5xx is not one: what is left is a part of the answer.
+    partial = data and str(payload.get("status")).lower() in ("success", "partial")
+    return {"status": "partial" if partial else "error", "data": data}
+
+
+def _server_error_message(response: httpx.Response) -> str:
+    """Word a 5xx: the status, then BunkerWeb's message or its per-instance results, bounded.
+
+    A body that is not BunkerWeb's JSON, such as a proxy's error page, is left out.
+    """
+    message = f"BunkerWeb answered {response.status_code}"
+    try:
+        payload = response.json()
+    except ValueError:
+        payload = None
+    if not isinstance(payload, dict):
+        return f"{message}."
+    hosts = [(host, entry) for host, entry in payload.items() if _is_host_entry(entry)]
+    if hosts:
+        # Failures first, so that the cut never hides one.
+        hosts.sort(key=lambda item: item[1]["status"] == "success")
+        results = "; ".join(
+            f"{host}: {entry['status']}"
+            + (
+                f" ({str(entry['msg'])[:200]})"
+                if entry["status"] != "success" and entry.get("msg")
+                else ""
+            )
+            for host, entry in hosts
+        )
+        if len(results) > _MAX_DETAIL:
+            results = f"{results[:_MAX_DETAIL]}..."
+        return f"{message}. Results per instance: {results}. An instance not listed did not answer."
+    detail = payload.get("message") or payload.get("msg")
+    return f"{message}: {str(detail)[:_MAX_DETAIL]}" if detail else f"{message}."
+
+
+def split_credentials(url: str) -> tuple[str, httpx.BasicAuth | None]:
+    """Take ``user:password@`` out of a URL, which httpx would otherwise log and quote in errors.
+
+    Returns:
+        The URL without credentials, and the authentication httpx would have derived from them.
+    """
+    parsed = httpx.URL(url)
+    if not parsed.userinfo:
+        return url, None
+    bare = str(parsed.copy_with(username=None, password=None)).rstrip("/")
+    return bare, httpx.BasicAuth(parsed.username, parsed.password)
+
+
+def _is_json(response: httpx.Response) -> bool:
+    try:
+        response.json()
+    except ValueError:
+        return False
+    return True
 
 
 def _is_status_envelope(payload: dict[str, Any]) -> bool:
@@ -150,8 +268,10 @@ class BunkerWebClient:
             ).decode("ascii")
             headers["Authorization"] = f"Basic {basic_token}"
 
+        base_url, url_auth = split_credentials(str(self._settings.bunkerweb_base_url).rstrip("/"))
         self._client = client or httpx.AsyncClient(
-            base_url=str(self._settings.bunkerweb_base_url).rstrip("/"),
+            base_url=base_url,
+            auth=url_auth,
             headers=headers,
             timeout=self._settings.request_timeout_seconds,
             http2=True,
@@ -163,7 +283,7 @@ class BunkerWebClient:
 
     @property
     def base_url(self) -> str:
-        return str(self._settings.bunkerweb_base_url).rstrip("/")
+        return split_credentials(str(self._settings.bunkerweb_base_url).rstrip("/"))[0]
 
     async def get_openapi_version(self) -> str | None:
         """Discover the version when the deployment exposes its OpenAPI document."""
@@ -185,6 +305,8 @@ class BunkerWebClient:
         allowed_statuses: set[int] | None = None,
         **kwargs: Any,
     ) -> httpx.Response:
+        # POST /auth only hands out a token: sending it again changes nothing.
+        repeatable = method == "GET" or url == "/auth"
         retrying = AsyncRetrying(
             reraise=True,
             stop=stop_after_attempt(self._settings.max_retries),
@@ -192,24 +314,38 @@ class BunkerWebClient:
                 multiplier=self._settings.retry_backoff_initial or 0.5,
                 max=self._settings.retry_backoff_max or 5.0,
             ),
-            retry=retry_if_exception(_is_retryable),
+            retry=retry_if_exception(partial(_is_retryable, repeatable=repeatable)),
         )
+        # The first path segment only: later ones hold service and host names.
+        endpoint = "/" + url.lstrip("/").partition("/")[0]
 
-        async for attempt in retrying:  # pragma: no cover - tenacity handles iteration
-            with attempt:
-                response = await self._send(method, url, **kwargs)
-                if allowed_statuses and response.status_code in allowed_statuses:
+        try:
+            async for attempt in retrying:  # pragma: no cover - tenacity handles iteration
+                with attempt:
+                    response = await self._send(method, url, **kwargs)
+                    if (
+                        allowed_statuses
+                        and response.status_code in allowed_statuses
+                        and _is_json(response)
+                    ):
+                        return response
+                    try:
+                        response.raise_for_status()
+                    except httpx.HTTPStatusError as exc:
+                        if response.status_code >= HTTPStatus.INTERNAL_SERVER_ERROR:
+                            raise
+                        raise BunkerWebError(
+                            message=self._extract_error_message(response),
+                            status=response.status_code,
+                        ) from exc
                     return response
-                try:
-                    response.raise_for_status()
-                except httpx.HTTPStatusError as exc:
-                    if response.status_code >= HTTPStatus.INTERNAL_SERVER_ERROR:
-                        raise
-                    raise BunkerWebError(
-                        message=self._extract_error_message(response),
-                        status=response.status_code,
-                    ) from exc
-                return response
+        except httpx.HTTPStatusError as exc:
+            status = exc.response.status_code
+            LOGGER.warning("BunkerWeb API %s %s answered %d", method, endpoint, status)
+            raise BunkerWebError(_server_error_message(exc.response), status=status) from exc
+        except httpx.RequestError as exc:
+            LOGGER.warning("BunkerWeb API %s %s failed: %s", method, endpoint, type(exc).__name__)
+            raise BunkerWebError(_NO_ANSWER, unanswered=not isinstance(exc, _NOT_SENT)) from exc
 
         raise RuntimeError("Retry loop exhausted")
 
@@ -359,6 +495,8 @@ class BunkerWebClient:
         # A 502 means BunkerWeb could not reach every instance (ApiCaller.send_to_apis); the
         # body only holds the instances that answered, so it can never read as plain success.
         upstream_failed = response.status_code == HTTPStatus.BAD_GATEWAY
+        if upstream_failed and self._settings.redact_secrets:
+            payload = _without_upstream_text(payload)
         if isinstance(payload, dict) and _is_status_envelope(payload):
             wrapped = BansResponse.model_validate(payload)
             if upstream_failed and (wrapped.status or "").lower() in {"", "success"}:
@@ -403,12 +541,13 @@ class BunkerWebClient:
         if not payload:
             raise BunkerWebError("Ban payload must not be empty")
         body = payload if len(payload) > 1 else payload[0]
+        # Masked, a 502 here holds nothing to keep, so it fails like any other write (unban too).
         return await self._request_json(
             "POST",
             "/bans",
             json=body,
             response_model=BansResponse,
-            allowed_statuses={HTTPStatus.BAD_GATEWAY},
+            allowed_statuses=None if self._settings.redact_secrets else {HTTPStatus.BAD_GATEWAY},
         )
 
     async def unban(self, bans: Iterable[UnbanRequestModel]) -> BansResponse:
@@ -421,7 +560,7 @@ class BunkerWebClient:
             "/bans",
             json=body,
             response_model=BansResponse,
-            allowed_statuses={HTTPStatus.BAD_GATEWAY},
+            allowed_statuses=None if self._settings.redact_secrets else {HTTPStatus.BAD_GATEWAY},
         )
 
     async def list_services(self, *, with_drafts: bool = True) -> ServicesResponse:
