@@ -32,6 +32,9 @@ An Architecture Decision Record (ADR) is a document that captures an important a
 | [0009](0009-fail-closed-http-auth.md) | Fail-Closed HTTP Authentication | Accepted | 2026-11-27 |
 | [0010](0010-skills-extension-before-the-sdk-release.md) | Skills Extension Before the SDK Release | Accepted | 2026-11-27 |
 | [0011](0011-operator-runbooks-as-skills.md) | Operator Runbooks as Skills | Accepted | 2026-12-23 |
+| [0012](0012-callers-and-read-token.md) | Callers and the Read Token | Accepted | 2026-12-23 |
+| [0013](0013-oidc-resource-server.md) | OIDC Sign-In as an OAuth Resource Server | Accepted | 2026-12-23 |
+| [0014](0014-confirmations-before-destructive-tools.md) | Confirmations Before Destructive Tools | Accepted | 2026-12-23 |
 
 ## ADR Creation Process
 

@@ -71,11 +71,15 @@ else. `CREDENTIAL_ITEM` is used instead of `CREDENTIAL` so that the
 case-sensitive: setting names are upper case, while multisite prefixes are lower-case server
 names, so a service such as `secret.example.com` would otherwise have every setting masked
 and read-only. `BUNKERWEB_REDACT_PATTERN` replaces it for deployments with external plugins and is
-compiled at startup so an invalid expression fails fast.
+compiled at startup so an invalid expression fails fast. `WEBHOOK_URL` is in the pattern too: the
+address used by the notification plugins (Discord, Slack, webhook) is itself the secret.
 
-Sensitive cache files are the `letsencrypt`, `customcert`, `selfsigned` and `crowdsec`
-plugins, plus `*.key`, `*key.pem` and `instance.id` files from any plugin
-(`default-server-cert.key`, `api-server-cert.key`, `client-key.pem`, BunkerNet id).
+Sensitive cache files are the `letsencrypt`, `acme`, `customcert`, `selfsigned`, `crowdsec`,
+`prometheus_exporter` and `jobs` plugins (the failover backup of `jobs` archives every other file),
+plus `*.key`, `*key.pem`, `instance.id`, `pair.pem`, `secret` and `*.secret` files from any plugin.
+A plugin or file name that is not plain ASCII or ends in white space is refused too, since a
+database collation may equate it with a protected one. The list was compared with the
+administrator-only files of BunkerWeb 1.6.20 (`is_sensitive_job_cache_file`).
 
 The API merges `PATCH` payloads with the stored configuration (`services.py` and
 `global_settings.py` read the current state, overlay the payload and save the full map), so
@@ -87,7 +91,8 @@ refusing sensitive keys does not delete existing secrets.
 
 - When enabled, sensitive setting values are masked, denylisted job-cache files are refused and upstream error
   bodies are withheld before results reach LLM clients. `read_log` output and documentation search stay outside
-  this boundary (see [Secret redaction](../security.md#secret-redaction))
+  this boundary (see [Secret redaction](../security.md#secret-redaction)). Apart from it, `read_log` always masks
+  the credentials clients send to this server ([ADR 0012](0012-callers-and-read-token.md))
 - One wrapper in the tool registry covers every registry consumer (`/rpc`, `/ws`, MCP tools and the MCP
   resources); tools registered outside the registry are not covered
 - Redaction is disabled by default. API path-segment validation applies whether redaction is on or off:
@@ -107,7 +112,7 @@ refusing sensitive keys does not delete existing secrets.
 - The guarantee is masking by setting name, in tool results and resources, plus withheld
   upstream error bodies. It is not a content scanner. The exceptions are documented in the
   Security Guide: custom configuration snippets (`get_config`, `list_configs` with
-  `with_data`), `read_log` lines, documentation search results (public documentation from a
+  `with_data`), `read_log` lines (other than the credentials for this server), documentation search results (public documentation from a
   separate service, registered outside the registry), cache files outside the plugin and
   file-name denylist, and secrets embedded in non-sensitive values (credentials in a URL)
 - A custom `BUNKERWEB_REDACT_PATTERN` with nested quantifiers (`(a+)+$`) can backtrack

@@ -4,7 +4,9 @@ Date: 2026-11-27
 
 ## Status
 
-Accepted
+Accepted. Extended by [ADR 0012](0012-callers-and-read-token.md) (callers and a read token) and
+[ADR 0013](0013-oidc-resource-server.md) (OIDC sign-in). The start-up rule now accepts any one of
+the full token, the read token or OIDC sign-in.
 
 ## Context
 

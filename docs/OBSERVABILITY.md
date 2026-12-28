@@ -6,6 +6,7 @@ This guide covers the observability stack for the MCP BunkerWeb server, includin
 
 - [Overview](#overview)
 - [Metrics](#metrics)
+- [Tool call log](#tool-call-log)
 - [Distributed Tracing](#distributed-tracing)
 - [Health Checks](#health-checks)
 - [Monitoring Stack](#monitoring-stack)
@@ -39,9 +40,18 @@ mcp_tool_calls_total{tool_name="list_services", status="success"}
 mcp_tool_duration_seconds_bucket{tool_name="list_services"}
 ```
 
-`status` is `success`, `validation_error` or `execution_error`. On `/mcp` and stdio, arguments the
-MCP SDK itself refuses (missing or of the wrong type) are not counted. Arguments that pass the SDK
-and fail in the server's own checks count one `validation_error`.
+`status` is the outcome of the call:
+
+| `status` | Meaning |
+| --- | --- |
+| `success` | The tool ran and answered. |
+| `validation_error` | The arguments were refused, by the MCP SDK or by the server's own checks. |
+| `execution_error` | The call failed, or was cut (for example by the 25 s `/ws` timeout). |
+| `forbidden` | A read-only caller asked for a write tool. The tool did not run. |
+| `declined` | A confirmation was declined, cancelled or sent back unticked. Nothing changed. |
+
+A call for a tool name that does not exist is not counted. The caller is not a label, because the
+number of callers has no limit; it is in the [tool call log](#tool-call-log).
 
 #### BunkerWeb API Metrics
 
@@ -56,7 +66,8 @@ bunkerweb_api_errors_total{endpoint="/services", error_type="timeout"}
 bunkerweb_api_duration_seconds_bucket{endpoint="/services", method="GET"}
 ```
 
-Each attempt counts, retries included. `endpoint` is the first path segment. `status` is the HTTP
+Each attempt counts, retries included (a write is retried only when it never reached BunkerWeb).
+`endpoint` is the first path segment. `status` is the HTTP
 code, `error` when no response came back, or `cancelled` when the call was cut, for example by the
 25 s `/ws` timeout. An API error is a timeout (`timeout`), another transport failure (`connection`)
 or an HTTP 5xx answer (`http_5xx`). A 4xx answer, such as a 404 for a missing service, is not an
@@ -99,10 +110,10 @@ mcp_search_results_count_bucket
 rate(mcp_tool_calls_total[5m])
 ```
 
-**Success Rate**
+**Success Rate** (refused and declined calls did not run, so they are left out)
 ```promql
 sum(rate(mcp_tool_calls_total{status="success"}[5m])) /
-sum(rate(mcp_tool_calls_total[5m])) * 100
+sum(rate(mcp_tool_calls_total{status!~"forbidden|declined"}[5m])) * 100
 ```
 
 **P95 Latency**
@@ -115,6 +126,43 @@ histogram_quantile(0.95, rate(mcp_tool_duration_seconds_bucket[5m]))
 sum(rate(mcp_cache_hits_total[5m])) /
 (sum(rate(mcp_cache_hits_total[5m])) + sum(rate(mcp_cache_misses_total[5m]))) * 100
 ```
+
+## Tool call log
+
+The server writes one `INFO` line for each finished tool call, on `/mcp/`, `/rpc`, `/ws` and stdio.
+It is a JSON line on standard error, with the message `tool_call`. The fields of the call are under
+`metrics`. This is one line, without the standard Python log fields that it also carries:
+
+```json
+{"level": "INFO", "logger": "bunkerweb_mcp.metrics", "message": "tool_call", "time": "2026-12-23 17:33:36,146", "metrics": {"tool": "delete_service", "outcome": "forbidden", "caller": "read-token", "source": "token", "duration_seconds": 1.2973003322258592e-05}}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `tool` | Tool name. |
+| `outcome` | Same words as the `status` label of `mcp_tool_calls_total`. |
+| `caller` | `full-token`, `read-token`, `anonymous`, or for OIDC the `preferred_username`, else `sub`. Cut to 200 characters. `null` on stdio. |
+| `source` | `token`, `oidc` or `anonymous`. `null` on stdio. |
+| `subject` | The `sub` claim. OIDC only. |
+| `duration_seconds` | How long the tool ran. `null` when the arguments were refused before it. |
+
+- The `tool_call` line holds no argument and no token. This rule covers this line only.
+- A request that is refused before a tool call writes no `tool_call` line: `401`, `429`, a wrong
+  Host, or `403` for a token without permission.
+- A question for a confirmation writes no line until it is answered. A refused answer (already
+  used, expired, another caller) writes none either. The line of a tool that ran does not say
+  whether a person was asked.
+- `BUNKERWEB_LOG_LEVEL` above `INFO` (for example `WARNING`) hides these lines. Keep `INFO` if you
+  need to know who did what.
+- The server does not store the lines. Collect them with your log system.
+
+## Log levels
+
+At `BUNKERWEB_LOG_LEVEL=INFO` (default) and above, logs carry no tool argument, query string or
+token. `DEBUG` adds the BunkerWeb request URLs, the MCP SDK's error text and full tracebacks. These
+contain arguments and can contain upstream data and credentials, so use `DEBUG` only while debugging.
+The `hpack` logger never goes below `INFO`, because its `DEBUG` lines can hold the BunkerWeb API
+token.
 
 ## Distributed Tracing
 
@@ -294,7 +342,8 @@ Alert rules are defined in `deploy/prometheus/alerts.yml`.
 
 **Available Alerts:**
 
-- **HighToolErrorRate** - More than 10% of tool calls failing
+- **HighToolErrorRate** - More than 10% of the tool calls that ran are failing (`forbidden` and
+  `declined` are left out)
 - **HighToolLatency** - P95 latency exceeds 5 seconds
 - **BunkerWebAPIErrors** - API errors detected
 - **NoActiveWebSockets** - No active connections for 30 minutes

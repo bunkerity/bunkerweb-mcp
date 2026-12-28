@@ -10,51 +10,233 @@ guide.
 
 ## Authentication
 
-HTTP clients prove themselves with one shared secret, `BUNKERWEB_WEBSOCKET_TOKEN`. It is separate
-from `BUNKERWEB_API_TOKEN` and the Basic credentials, which authenticate the server to BunkerWeb.
-The server has no per-client roles: whoever holds the token can use every tool that is enabled.
+HTTP clients prove who they are in one of three ways. You can use them together:
 
-Clients send `Authorization: Bearer <token>`. The server reads the token once at startup, so
-restart it after you change the token. The comparison is constant-time and never raises on
-non-ASCII input. The token is a `SecretStr`: logs mask it.
+| Way | Setting | What the holder may do |
+| --- | --- | --- |
+| Full token | `BUNKERWEB_WEBSOCKET_TOKEN` | Read and write |
+| Read token | `MCP_READ_TOKEN` | Read only |
+| OIDC sign-in | `MCP_OIDC_ISSUER` and [its settings](#oidc-sign-in) | Read, or read and write, as the access token says |
+
+These are separate from `BUNKERWEB_API_TOKEN` and the Basic credentials, which authenticate the
+server to BunkerWeb. BunkerWeb sees one account, whoever calls the MCP server, and no user token is
+passed on to it. There are no permissions per tool.
+
+Clients send `Authorization: Bearer <token>`. The server reads the two static tokens once at
+startup, so restart it after you change one. The comparison is constant-time and never raises on
+non-ASCII input. The tokens are `SecretStr`: logs mask them. Spaces and line ends around a token
+are removed, so a token read from a file works. The two must differ, or the server refuses to
+start. A request that presents both may write.
 
 ### Startup rules (fail closed)
 
-An empty value counts as no token. The server decides at startup, before it listens:
+An empty value counts as unset. A value made only of white space in `BUNKERWEB_WEBSOCKET_TOKEN`,
+`MCP_READ_TOKEN` or `MCP_OIDC_ISSUER` stops the start, whatever the other settings are. A
+**credential** below means one of these three. The server decides at startup, before it listens:
 
-| Token | `MCP_READ_ONLY` | `MCP_ALLOW_UNAUTHENTICATED` | `BUNKERWEB_LOGS_PATH` | Result | What is enforced |
+| Credential | `MCP_READ_ONLY` | `MCP_ALLOW_UNAUTHENTICATED` | `BUNKERWEB_LOGS_PATH` | Result | What is enforced |
 | --- | --- | --- | --- | --- | --- |
-| set | any | any | any | Starts | The token on `/mcp/`, `/rpc` and `/ws` |
+| set | any | any | any | Starts | The credential on `/mcp/`, `/rpc` and `/ws` |
 | unset | `false` | `false` | unset | **Refuses to start** (`Refusing to start the HTTP server: ...`) | None: it never listens |
 | unset | `true` | any | unset | Starts, logs a warning | Nothing: `/mcp/`, `/rpc` and `/ws` are open, with read tools only |
 | unset | `false` | `true` | unset | Starts, logs a warning | Nothing: they are open, with write tools |
-| unset | any | any | set | **Refuses to start** (`BUNKERWEB_WEBSOCKET_TOKEN is required when BUNKERWEB_LOGS_PATH is configured`) | None |
+| unset | any | any | set | **Refuses to start** (`BUNKERWEB_WEBSOCKET_TOKEN is required when BUNKERWEB_LOGS_PATH is configured (MCP_READ_TOKEN or MCP_OIDC_ISSUER also counts)`) | None |
 
 Two rules follow from the table:
 
-- A configured token is always enforced. `MCP_READ_ONLY` and `MCP_ALLOW_UNAUTHENTICATED` only
-  decide whether a missing token stops the server from starting.
-- Log tools always need a token. Log lines are free text that can hold secrets.
+- A configured credential is always enforced. `MCP_READ_ONLY` and `MCP_ALLOW_UNAUTHENTICATED` only
+  decide whether a missing one stops the server from starting.
+- Log tools always need a credential. Log lines are free text that can hold secrets.
+
+A read token alone is a valid setup: every caller then reads only.
 
 `MCP_ALLOW_UNAUTHENTICATED=true` is an escape hatch for a trusted network boundary. With writes
 on, anyone who can reach the port can delete services, install plugins, stop instances and mint
-API tokens through `create_api_token`. Prefer a token, or `MCP_READ_ONLY=true`.
+API tokens through `create_api_token`. Prefer a credential, or `MCP_READ_ONLY=true`.
 
 ### What each endpoint checks
 
 | Endpoint | Credential accepted | Refusal |
 | --- | --- | --- |
-| `/mcp/` | `Authorization: Bearer <token>`, or the deprecated `x-mcp-token: <token>` | `401` with body `{"detail":"Invalid MCP token"}` and header `WWW-Authenticate: Bearer realm="bunkerweb-mcp"`. The token is checked first, then Host and Origin (`421`, `403`). |
-| `/rpc` | `Authorization: Bearer <token>`, or the deprecated `x-mcp-token: <token>` | In order: rate limit `429` (when enabled), Host `421`, Origin `403`, token `401` with the same challenge, then `415` unless `Content-Type` is `application/json` (parameters such as `; charset=utf-8` are fine). The body is read only after all of these pass, so a refused call runs no tool. |
-| `/ws` | `Authorization: Bearer <token>`, or the deprecated `?token=<token>` query parameter. `x-mcp-token` is **not** accepted. | The handshake is refused before it is accepted: the server calls `ws.close(1008)` before `accept`, and under Uvicorn a client sees an HTTP `403` handshake response, not a `1008` close frame. Host and Origin are checked first, then the token. |
+| `/mcp/` | `Authorization: Bearer <token>` (static or OIDC), or the deprecated `x-mcp-token: <token>` (static only) | `401` with body `{"detail":"Invalid MCP token"}` and header `WWW-Authenticate: Bearer realm="bunkerweb-mcp"`. In order: the token, then Host and Origin (`421`, `403`). With the [rate limit](#rate-limit) on, an exhausted counter answers `429` instead. |
+| `/rpc` | `Authorization: Bearer <token>` (static or OIDC), or the deprecated `x-mcp-token: <token>` (static only) | In order: Host `421`, Origin `403`, token `401` with the same challenge (an exhausted [rate limit](#rate-limit) counter answers `429` instead of any of these), then `415` unless `Content-Type` is `application/json` (parameters such as `; charset=utf-8` are fine). The body is read only after all of these pass, so a refused call runs no tool. |
+| `/ws` | `Authorization: Bearer <token>` (static or OIDC), or the deprecated `?token=<token>` query parameter (static only). `x-mcp-token` is **not** accepted. | The handshake is refused before it is accepted: the server calls `ws.close(1008)` before `accept`, and under Uvicorn a client sees an HTTP `403` handshake response, not a `1008` close frame. Host and Origin are checked first, then the token. |
 | `/tools` | None. It returns tool descriptors only. | Host `421` and Origin `403` still apply. |
 | `/health`, `/ready`, `/metrics` | None. No Host check, so probes and scrapers keep working. | None |
+| `/.well-known/oauth-protected-resource` | None. It exists only with OIDC on. No Host check. | `404` for any other path below it. |
 
 The `x-mcp-token` header and the `?token=` query parameter are deprecated aliases that remain for
-clients written against 0.7.x and older. A token in a URL leaks into proxy and access logs, so
-move `/ws` clients to the `Authorization` header.
+clients written against 0.7.x and older. A token in a URL leaks into the logs of a proxy in front
+(the server cuts the query string from its own), so move `/ws` clients to the `Authorization` header.
+Never put an OIDC token in a URL: the server refuses it, but a proxy may already have written it to
+its log.
 
-A request with a missing or wrong token gets the same `401` whatever the cause.
+A request with a missing or wrong token gets the same `401`. With OIDC on, the header also names the
+metadata document and the scopes, and a refused access token adds `error="invalid_token"`:
+
+| Answer | Meaning |
+| --- | --- |
+| `401` | No token, or a token that is not accepted. |
+| `403` with `error="insufficient_scope"` | The access token is valid and holds none of the read or write values. |
+| `503` with `Retry-After: 10` | The server cannot reach the identity provider, so it cannot judge the token. |
+
+On `/ws` all three refuse the handshake with HTTP `403`, a provider that is down included.
+
+A refused sign-in (`401` or `403`) writes no `tool_call` line and names nobody. It shows in the access
+log only.
+
+## Who may do what
+
+| Caller | `/mcp/` | `/rpc` | `/ws` |
+| --- | --- | --- | --- |
+| Full token, or OIDC writer | All tools | All tools | All tools, except `search_bunkerweb_docs` |
+| Read token, or OIDC reader: read tools | Yes | Yes | Yes, except `search_bunkerweb_docs` |
+| Read token, or OIDC reader: write tools | Not in `tools/list`; a direct call returns a tool error that says the caller is read-only | `403` | Error code `forbidden` |
+| No credential configured | As the [startup rules](#startup-rules-fail-closed) say | The same | The same |
+
+- `create_api_token` is a write tool.
+- `MCP_READ_ONLY=true` wins over every caller, OIDC writers included. The write tools then do not
+  exist, so a call gets the answer for an unknown tool.
+- A reader can read everything that the read tools and resources return. See
+  [what a read token exposes](#what-a-read-token-exposes).
+- `GET /tools` stays public and lists every tool that the server has. `/metrics`, `/health` and
+  `/ready` stay public too. Restrict them at your proxy or firewall if that matters.
+- Each tool call writes one log line with the caller. See
+  [Tool call log](OBSERVABILITY.md#tool-call-log).
+
+## What a read token exposes
+
+A reader, with the read token or an OIDC read value, cannot write through this server:
+`create_api_token` and every other write tool are refused. What it can read is another matter.
+The HTTP server logs a warning at start when a reader can exist and masking is off.
+
+**With masking off (`BUNKERWEB_REDACT_SECRETS=false`, the default), a read token can read passwords
+and private keys, some of which can change BunkerWeb by another way.** It gets in clear everything
+the server can read: all settings (DNS provider credentials, the Redis password, `DATABASE_URI`, an
+`API_TOKEN` setting), every job cache file, private keys and the failover backup included, custom
+configurations, plugin data and bans. A database URI or an API token lets its holder change
+BunkerWeb without this server, if the database or the API is reachable. Treat such a read token as
+an administrator secret.
+
+**With masking on (`true`), the protection is by setting name and by cache file.** Still readable:
+custom configuration text, operator runbooks, log lines, plugin data, client IP addresses, settings
+whose name does not match the [pattern](#sensitive-pattern), a password inside a URL (also in the
+cache of a downloaded list, which records its source URL), and cache files outside the
+[denylist](#job-cache).
+
+In both cases, when the log tools are on, `read_log` [masks](#credentials-in-log-lines) the
+credentials that clients send to this server. It returns everything else that BunkerWeb logged.
+
+## OIDC sign-in
+
+The server is an OAuth resource server. The person signs in at your identity provider in their
+browser, the MCP client gets an access token, and the server checks that token. The server registers
+no client and issues no token. Step by step: [Sign in with OIDC](integrations.md#sign-in-with-oidc).
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `MCP_OIDC_ISSUER` | unset | Issuer URL. Setting it turns OIDC on. |
+| `MCP_OIDC_AUDIENCE` | unset | Required. Accepted `aud` values, comma-separated. |
+| `MCP_PUBLIC_URL` | unset | Required. Public URL of the MCP endpoint, for example `https://mcp.example.com/mcp`. |
+| `MCP_OIDC_CLAIM` | `scope` | Claim that carries the permission. |
+| `MCP_OIDC_READ_VALUES` | `bunkerweb:read` | Values that allow reading, comma-separated. |
+| `MCP_OIDC_WRITE_VALUES` | `bunkerweb:write` | Values that allow writing, and so reading, comma-separated. |
+| `MCP_OIDC_SCOPES` | unset | Scopes that clients are told to request. Unset means the read and write values when the claim is `scope`. Required for any other claim. |
+
+The server does not start when the settings are incomplete or unusable, and the message names the
+setting. Examples: the issuer without the audience or the public URL; the audience or the public URL
+without the issuer; an `http://` issuer or public URL on a host other than localhost; an issuer or
+public URL with a user, password, query or fragment. A provider that is down does **not** stop the
+start.
+
+### Who gets write access
+
+This is the main risk of OIDC, so read it before you turn it on.
+
+A **scope** is something that the **client asks for**. Some providers put every requested scope that
+they know into the token. Authentik does, and Keycloak does too unless the scope is tied to a role.
+With the default settings (`MCP_OIDC_CLAIM=scope`), anyone who can sign in could then ask for
+`bunkerweb:write` and get write access. The server logs a warning at start when `MCP_OIDC_CLAIM` is
+`scope` or `scp` and writes are enabled.
+
+This was seen live on Keycloak 26.5.2: with a `bunkerweb:write` client scope tied to no role, a
+person with no role at all asked for it, got it, and could write. The
+[Keycloak steps](integrations.md#keycloak) tie the scope to a role.
+
+Do one of these:
+
+- Use a claim that the person cannot choose, such as a groups or roles claim: set `MCP_OIDC_CLAIM`,
+  `MCP_OIDC_READ_VALUES`, `MCP_OIDC_WRITE_VALUES` and `MCP_OIDC_SCOPES`.
+- Or keep scopes, and configure the provider so that only the right people receive the write scope.
+
+Then test with an account that should only read. It must not see the write tools.
+
+A valid token that holds none of the values gets `403`. It never gets read access by default.
+
+### What the server checks in a token
+
+- The signature, with the provider's published keys. Only RS, PS, ES and EdDSA algorithms. `HS256`,
+  `HS384`, `HS512` and `none` are refused. Authentik signs with `HS256` when the provider has no
+  signing key, and the server then logs a warning that names it. It does not warn for a token whose
+  `typ` is `Refresh` or `Offline`: Keycloak signs those with `HS512` by design.
+- `iss` equals `MCP_OIDC_ISSUER` exactly, final slash included.
+- `aud` holds one of the `MCP_OIDC_AUDIENCE` values.
+- `exp`, `iss`, `aud` and `sub` are present, and the token names its key (`kid`).
+- The token has not expired, with 30 seconds of clock tolerance.
+- It is an access token, and it shows it: a `scope` or `scp` claim, the claim `typ` `Bearer`
+  (Keycloak), or the header `typ` `at+jwt` or `application/at+jwt` (RFC 9068, any letter case).
+  ID tokens and refresh tokens are refused: `typ` `ID`, `Refresh` or `Offline`, `at_hash` and
+  `c_hash` are refused whatever else the token holds. An access token with none of the signs gets
+  `401`.
+- It is a signed JWT of 16 KiB at most. Encrypted tokens and opaque tokens are refused.
+
+The claim may be a string or a list. A string is split on spaces only when `MCP_OIDC_CLAIM` is
+`scope` or `scp`; for any other claim the whole string is one value. A dotted name such as
+`realm_access.roles` reaches into nested objects; a claim whose own name holds a dot wins over that
+path.
+
+### Tokens stay valid until they expire
+
+The server does not ask the provider about each request. When you remove a person, or their group or
+role, a token that they already have **keeps working until it expires**, plus 30 seconds. The change
+counts at the next token refresh. Set short access token lifetimes at the provider. A `/ws`
+connection closes when its token expires.
+
+Signing a user out at the provider does **not** end a Claude Code session that holds an offline token
+(with Keycloak, Claude Code asked for `offline_access`). Revoking the user's consent for the client,
+or disabling the user, does. The access token in hand still works until it expires.
+
+### When the provider is down
+
+Static tokens keep working. The server keeps the provider's keys for 5 minutes, so signed-in callers
+may keep working for that long. After that, and for unknown keys, OIDC callers get `503` and can
+keep their token and retry. `/ws` answers `403` instead.
+
+The server must reach the issuer URL itself. It gives each request 5 seconds and reads 1 MB at most,
+and follows no redirect. A proxy from the environment is used for `https://` only.
+
+The provider's certificate is checked against the system trust store, so a private certificate
+authority installed there needs no setting. `SSL_CERT_FILE` (a PEM file) also works. That variable
+also replaces the trusted authorities of the BunkerWeb API client, so the file must then hold every
+authority that the server needs.
+
+### Signing keys
+
+The server keeps the provider's keys in memory for 5 minutes:
+
+- A key that the provider stops publishing, because you removed it or it leaked, stays trusted for
+  up to 5 minutes. Restart the server to drop it at once.
+- A token signed with a new key can get `401` for up to 30 seconds, because the server fetches the
+  keys for an unknown key once in 30 seconds at most.
+
+### Behind a reverse proxy
+
+- Forward `/.well-known/oauth-protected-resource` and the paths below it to the server. For
+  `MCP_PUBLIC_URL=https://host/prefix/mcp`, clients fetch
+  `https://host/.well-known/oauth-protected-resource/prefix/mcp`, outside the prefix.
+- Add the public host name to `MCP_ALLOWED_HOSTS`. `MCP_PUBLIC_URL` does not add it.
+- Tell Uvicorn which proxy to trust with `FORWARDED_ALLOW_IPS` (default `127.0.0.1,::1`). Without it,
+  a redirect from `/mcp` to `/mcp/` can point to `http://`.
 
 ### Host and Origin
 
@@ -72,7 +254,7 @@ Eight write tools carry `_meta` `anthropic/requiresUserInteraction: true`:
 Claude Code, ask a person before they run the tool. It is a **hint to the client, not a server
 control**: a client that ignores it, and any direct `/rpc` or `/ws` caller, runs these tools with no
 prompt. The server instructions tell the agent to confirm other destructive writes itself. The
-controls that bind are the token, `MCP_READ_ONLY` and your network.
+controls that bind are the caller check (tokens or OIDC), `MCP_READ_ONLY` and your network.
 
 ### Kubernetes
 
@@ -101,9 +283,62 @@ The chart also has `mcp.secrets.websocketToken`
 (`charts/bunkerweb/values.yaml`). It writes the value into a chart-made Secret that the pod loads
 as environment variables only while `mcp.secrets.existingSecret` is empty. Prefer `existingSecret`.
 To start read-only, set `MCP_READ_ONLY` through `mcp.extraEnvs` (`charts/bunkerweb/values.yaml`),
-if your chart release has that value; the chart's changelog says which release added it. The
+if your chart release has that value; the chart's changelog says which release added it.
+`mcp.extraEnvs` also takes `MCP_READ_TOKEN` (use `valueFrom.secretKeyRef`) and the OIDC settings. The
 comments on the chart's `mcp` ingress and route values still say the server has no built-in `/mcp`
 authentication. That text predates the token check.
+
+## Rate limit
+
+With `RATE_LIMIT_ENABLED=true`, `/mcp/` is limited by `RATE_LIMIT_MCP` (default `120/minute`) and
+`/rpc` by `RATE_LIMIT_RPC` (default `100/minute`), per client address. Refused and accepted requests
+are counted apart, each up to the limit, so anonymous calls cannot lock out the holder of a
+credential behind the same address. A request over its limit gets `429` with `Retry-After`. The
+limit does not stop token guessing: once the refused counter is full, a wrong token gets `429` and a
+right one still works, so use long random tokens. Behind a reverse proxy all clients share one
+address, unless `FORWARDED_ALLOW_IPS` names the proxy. `/ws` handshakes have no rate limit.
+
+## Confirmations
+
+With `MCP_CONFIRM_DESTRUCTIVE=true` (default `false`), `delete_service`, `delete_instances`,
+`delete_configs`, `uninstall_plugin`, `stop_instances` and `delete_cache_files` ask the person
+first.
+
+**This is not a security control.** It prevents mistakes. A client can say that it has no forms, and
+`/rpc` and `/ws` never ask. To stop a caller from deleting, give it read access only, or set
+`MCP_READ_ONLY=true`.
+
+**Who is asked.** A client that speaks MCP 2026-07-28 or later and declares form support, over
+`/mcp/` or stdio. Every other client runs the tool as it does with the setting off. A read-only
+caller is refused before any question.
+
+**The answer.** The tool runs only on an accepted form with the box ticked. Decline, cancel or an
+unticked box changes nothing: the result is
+`{"status": "declined", "message": "Nothing was changed."}`, not an error. An answer is bound to the
+caller, the tool and its arguments, and can be given for 10 minutes. If the question's text changes
+before the answer arrives, the person is asked again.
+
+**Once per process.** A server process accepts one answer to a question, and refuses the next with
+`Invalid or expired requestState`. This includes a client that retries after a lost response: call
+the tool again. Each process keeps its own list, so with several workers or replicas the same answer
+can still reach another process within the 10 minutes, and run the tool again there.
+
+**What the question says.** It names the target and what goes with it: counts, host names, a
+plugin's name and version, never a setting value or a configuration's content.
+
+- Names are compared as the BunkerWeb API compares them. A stored name that the database (MariaDB
+  and MySQL can ignore case, accents and trailing spaces) or an older BunkerWeb may also match is
+  named. The comparison approximates the database's collation; it is not the collation itself.
+- Hidden characters show as `�`. A single target is shown up to 255 characters. A list shows
+  five names, cut to 60 characters, then counts the rest.
+- If BunkerWeb cannot be read within 5 seconds, the question names the target only.
+- Only what the text says is checked again. A target can change and give the same text, for
+  example a configuration with other content and the same number of lines.
+
+**Several workers or replicas.** Set the same `MCP_STATE_KEY` (at least 32 bytes) on all of them.
+With confirmations on, `WORKERS` above 1 and no key, the server does not start. It cannot see how
+many replicas you run. Without a key, an answer that reaches another process, or arrives after a
+restart, is refused and nothing runs.
 
 ## Operator runbooks
 
@@ -112,8 +347,8 @@ authentication. That text predates the token check.
 
 - Runbooks are sent to the AI as they are. `BUNKERWEB_REDACT_SECRETS` does not cover them, so they
   must not hold secrets.
-- Anyone who can call `/mcp/` can read them. With no token configured, that is anyone who can reach
-  the port.
+- Anyone who can call `/mcp/` can read them, readers included. With no credential configured, that
+  is anyone who can reach the port.
 - Whoever can write to the folder can instruct the AI. Mount it read-only.
 
 A link in the folder is followed only when it stays inside the folder. A link that leaves it stops
@@ -285,6 +520,8 @@ The MCP server logs all security validations. Look for:
    example `x-mcp-token` on `/ws`, which only reads `Authorization: Bearer` and the deprecated `?token=`)
 2. A reverse proxy strips the `Authorization` header
 3. The token changed and the server was not restarted (it reads the token once at startup)
+4. With OIDC: the token is expired, its issuer, audience or signature algorithm is not accepted,
+   or it does not show that it is an access token ([what the server checks](#what-the-server-checks-in-a-token))
 
 **Solutions**:
 1. Send `Authorization: Bearer <BUNKERWEB_WEBSOCKET_TOKEN>`
@@ -297,7 +534,15 @@ The MCP server logs all security validations. Look for:
 and BUNKERWEB_WEBSOCKET_TOKEN is not set`
 
 **Solutions**: See [Startup rules](#startup-rules-fail-closed). Set `BUNKERWEB_WEBSOCKET_TOKEN`,
-or `MCP_READ_ONLY=true`, or accept the risk with `MCP_ALLOW_UNAUTHENTICATED=true`.
+`MCP_READ_TOKEN` or the [OIDC settings](#oidc-sign-in), or `MCP_READ_ONLY=true`, or accept the risk
+with `MCP_ALLOW_UNAUTHENTICATED=true`.
+
+### Error: 403 or 503 with OIDC
+
+- `403` with `error="insufficient_scope"`: the token holds none of the read or write values. Check
+  `MCP_OIDC_CLAIM`, the values, and what the provider puts in the access token.
+- `503`: the server cannot reach the provider or does not accept its answer. Read the server log for
+  the line `OIDC provider unavailable`.
 
 ### Claude Code Cannot Connect
 
@@ -327,7 +572,9 @@ or `MCP_READ_ONLY=true`, or accept the risk with `MCP_ALLOW_UNAUTHENTICATED=true
 - ✅ Only list hosts you control in `MCP_ALLOWED_HOSTS`
 - ✅ Use HTTPS in production (configure reverse proxy)
 - ✅ Set `BUNKERWEB_API_TOKEN` for API authentication
-- ✅ Set `BUNKERWEB_WEBSOCKET_TOKEN` and send it as `Authorization: Bearer`; log tools require it
+- ✅ Set a credential and send it as `Authorization: Bearer`; log tools require one
+- ✅ Give read access (`MCP_READ_TOKEN` or an OIDC read value) to whoever does not need to write
+- ✅ With OIDC, test that a read-only account cannot write, and use short access token lifetimes
 - ✅ Leave `MCP_ALLOW_UNAUTHENTICATED` at `false`
 - ✅ Move clients off the deprecated `x-mcp-token` header and `?token=` query parameter
 - ✅ Mount BunkerWeb logs read-only and treat their contents as untrusted input
@@ -367,11 +614,13 @@ Deploy the server with the `bunkerweb-helm` chart (`mcp.enabled: true`); see
 
 Keep these rules on a cluster:
 
-- Keep `BUNKERWEB_API_TOKEN`, the Basic credentials and `BUNKERWEB_WEBSOCKET_TOKEN` in a
+- Keep `BUNKERWEB_API_TOKEN`, the Basic credentials, `BUNKERWEB_WEBSOCKET_TOKEN` and
+  `MCP_READ_TOKEN` in a
   Kubernetes Secret, never in the values file or in git. See [Kubernetes](#kubernetes) above for
   the Secret keys.
 - Add a NetworkPolicy that lets only the clients you trust reach the MCP port, and lets the pod
-  reach the BunkerWeb API only. The server has no per-client roles.
+  reach the BunkerWeb API only (and your identity provider, with OIDC). There are no permissions per
+  tool.
 
 ### Environment-Based Configuration
 
@@ -430,6 +679,9 @@ redaction enabled a failed API call reaches the client with the HTTP status only
 BunkerWeb API error (HTTP 422); details withheld because BUNKERWEB_REDACT_SECRETS is enabled
 ```
 
+After a 502 with a partial result, `list_bans` still returns the status of each instance and the
+bans of those that answered, without BunkerWeb's error text and with only the fields of a ban.
+
 Any other unexpected failure is reported as `Unexpected tool execution error`. Errors the
 server raises itself keep their message: a refused write, and a rejected path segment (see
 [Path segments](#path-segments)).
@@ -454,6 +706,20 @@ turns a `folder:` token into a path by dropping the prefix and replacing every `
 so `folder:a_b.key` is checked as `a/b.key`. Local log sources read by `list_logs` and
 `read_log` are not API paths and are not affected.
 
+### Credentials in log lines
+
+`read_log` always masks these, with `BUNKERWEB_REDACT_SECRETS` on or off, so that reading a log
+does not hand out the right to write:
+
+- the values of `Authorization`, `Proxy-Authorization` and `x-mcp-token`, and a value of 8 characters
+  or more after `Bearer`;
+- `token` in a query string, percent-encoded forms included.
+
+It knows the shapes of NGINX access and error lines and of the ModSecurity audit log (JSON and
+native). The `query` filter sees the masked line. A line whose beginning lies outside the 1 MiB read
+window is not returned at all. A credential under another name, in a cookie or in a request body is
+not masked, and neither is a custom log format that writes a token without its name.
+
 ### Refused writes
 
 The following calls fail with a validation error before anything is sent to the API:
@@ -471,26 +737,35 @@ stored value.
 
 `get_cache_file` is refused, and `list_cache_files` masks the `data` of matching entries, for:
 
-- the `letsencrypt` (certbot keys, ACME accounts, DNS credentials), `customcert`,
-  `selfsigned` and `crowdsec` (bouncer API key) plugins;
-- file names ending in `.key` or `key.pem`, and BunkerNet's `instance.id`.
+- the `letsencrypt` and `acme` (certificate keys, ACME accounts, DNS credentials), `customcert`,
+  `selfsigned`, `crowdsec` (bouncer API key) and `prometheus_exporter` (TLS key) plugins;
+- the `jobs` plugin, whose failover backup archives the configuration and the whole job cache (its
+  other files are refused with it);
+- file names ending in `.key` or `key.pem`, BunkerNet's `instance.id`, `pair.pem`, and BunkerWeb's
+  `secret` or `*.secret` names (with or without `.tgz`);
+- a plugin or file name that is not plain ASCII or ends in white space, because a database collation
+  may read it as one of the names above.
+
+This covers the files BunkerWeb 1.6.20 keeps for administrators. The server calls the API as an
+administrator, so BunkerWeb itself does not refuse them.
 
 ### Sensitive pattern
 
 The built-in pattern is matched with `re.search` against setting names:
 
 ```text
-PASSWORD|PASSWD|SECRET|TOKEN|API_?KEY|LICENSE_KEY|PRIVATE_KEY|_KEY_DATA|CREDENTIAL_ITEM|HEADER_VALUE|DATABASE_URI
+PASSWORD|PASSWD|SECRET|TOKEN|API_?KEY|LICENSE_KEY|PRIVATE_KEY|_KEY_DATA|CREDENTIAL_ITEM|HEADER_VALUE|DATABASE_URI|WEBHOOK_URL
 ```
 
 It covers every setting typed `password` in the BunkerWeb 1.6 core plugins, the private keys
-(`CUSTOM_SSL_KEY_DATA`, `GRPC_SSL_KEY_DATA`, `REVERSE_PROXY_SSL_KEY_DATA`), `API_TOKEN` and
-`DATABASE_URI` (which may embed a password). Look-alike flags such as
+(`CUSTOM_SSL_KEY_DATA`, `GRPC_SSL_KEY_DATA`, `REVERSE_PROXY_SSL_KEY_DATA`), webhook addresses
+(`WEBHOOK_URL`, `DISCORD_WEBHOOK_URL`, `SLACK_WEBHOOK_URL`), `API_TOKEN` and `DATABASE_URI` (which
+may embed a password). Look-alike flags such as
 `LETS_ENCRYPT_DNS_CREDENTIAL_DECODE_BASE64` or `CORS_ALLOW_CREDENTIALS` are not matched and
 remain writable.
 
 `BUNKERWEB_REDACT_PATTERN` **replaces** the built-in pattern. To extend it, copy the pattern
-above and append your own alternatives, for example `...|DATABASE_URI|MY_PLUGIN_SECRET`.
+above and append your own alternatives, for example `...|WEBHOOK_URL|MY_PLUGIN_SECRET`.
 Matching is case-sensitive; prefix with `(?i)` to change that. An invalid expression makes
 the server fail at startup.
 
@@ -500,16 +775,16 @@ the server fail at startup.
   [Operator runbooks](#operator-runbooks).
 - Custom configuration snippets (`get_config`, and `list_configs` with `with_data=true`) are
   free-form nginx or ModSecurity text and are **not** redacted. Do not store secrets in them.
-- Log lines returned by `read_log` are free text and are **not** redacted. A line can contain
-  a token, a password in a query string or any value a request carried. Leave `BUNKERWEB_LOGS_PATH`
-  unset when clients must not see such content.
+- Log lines returned by `read_log` are free text. Apart from the
+  [credentials for this server](#credentials-in-log-lines), they are **not** redacted: a line can
+  contain a cookie, a password in a query string or any value a request carried. Leave
+  `BUNKERWEB_LOGS_PATH` unset when clients must not see such content.
 - Documentation search (`search_bunkerweb_docs`) is registered outside the tool registry and
   is outside the redaction boundary. It returns public documentation from a separate service,
   so no secret is expected in its results, and the placeholder check on tool parameters does
   not apply to it. If the service returns a malformed result, the
   resulting validation error is logged by the server without redaction.
-- Cache files are protected by a denylist: the `letsencrypt`, `customcert`, `selfsigned` and
-  `crowdsec` plugins, and file names ending in `.key`, `key.pem` or equal to `instance.id`.
+- Cache files are protected by a [denylist](#job-cache) of plugins and file names.
   A plugin not on the list can store a secret under an ordinary file name, and that file is
   returned as is.
 - Detection relies on setting names. A secret held by an external plugin setting that does

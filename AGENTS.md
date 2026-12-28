@@ -11,7 +11,10 @@ An MCP server that wraps the BunkerWeb API. It runs as a FastAPI app with a stre
 MCP endpoint, or as a stdio server (`bunkerweb-mcp` console script). It holds no BunkerWeb
 state: a tool call becomes a REST call to the API at `BUNKERWEB_BASE_URL` (default
 `http://localhost:8888`), and BunkerWeb applies the change itself. The client retries
-transient errors with backoff. Three exceptions:
+transient errors with backoff for `GET` and `POST /auth`; any other request is retried only when
+it never reached BunkerWeb (`_is_retryable`), so a write is not sent twice. A 5xx or a transport
+error reaches the handlers as `BunkerWebError` (`status`, or `unanswered`), and a failed write tool
+clears the cache. Three exceptions:
 
 - Reads of services, instances, global config and bans come from an in-memory cache
   (`cache.py`, TTL 30 s to 10 min) while `CACHE_ENABLED` is true, its default.
@@ -27,6 +30,9 @@ Application code uses a `src/` layout under `src/bunkerweb_mcp/`:
   `/health` and `/ready`. `cli.py` is the stdio entry point.
 - `mcp_adapter.py` registers tools, prompts and resources on the MCP server.
 - `client.py` is the async HTTPX client for the BunkerWeb API.
+- `auth.py` turns request headers into a `Caller` (static tokens, then OIDC), or refuses.
+  `oidc.py` checks the provider's access tokens. `confirm.py` builds the questions of the
+  confirmations.
 - `tools/` holds the handlers (`*_handlers.py`), the Pydantic parameter models (`params.py`),
   the registry (`registry.py`, where `TOOL_DESCRIPTIONS` and `TOOL_EFFECTS` list every tool) and
   the list-tool pages (`paging.py`).
@@ -58,6 +64,14 @@ are in `deploy/` and the root Compose files; n8n examples are in `n8n-workflows/
   `get_service`), `idempotent` and `open_world` feed the annotations. Both `anthropic/*` keys are
   client hints. A tool failure gets one static `Hint:` sentence from its HTTP status
   (`_steering_hint` in `mcp_adapter.py`), which survives redaction.
+- **Per caller**: `_CallerMiddleware` in `mcp_adapter.py` removes write tools from `tools/list` for
+  a reader. It only hides; `guard_writes` refuses.
+- **Confirmations**: with `MCP_CONFIRM_DESTRUCTIVE=true` (default `false`), `delete_service`,
+  `delete_instances`, `delete_configs`, `uninstall_plugin`, `stop_instances` and
+  `delete_cache_files` ask a person first, only on protocol 2026-07-28 or later with form
+  support. An accepted answer works once per process (`_SingleUseCodec`). `confirm.py` compares
+  names as the BunkerWeb API does: change it together with a delete handler or an upstream rule.
+  Several workers need `MCP_STATE_KEY` (ADR 0014). It is not a security control.
 - **Server instructions**: `_build_instructions` in `mcp_adapter.py` builds a routing guide of at
   most 4,096 characters (tool groups, paging rule, write or read-only paragraph, skills entry
   point). Tests pin its content; the list methods carry a 5-minute private cache hint.
@@ -78,12 +92,17 @@ are in `deploy/` and the root Compose files; n8n examples are in `n8n-workflows/
   (see `docs/adr/0002-externalize-search-service.md`). The server holds no index or model.
 
 New tool: add the handler and `Params` model under `tools/`, register it in `registry.py`
-(entry in `_registry` and in `TOOL_DESCRIPTIONS`), and cover it in `tests/`.
+(entry in `_registry`, `TOOL_DESCRIPTIONS` and `TOOL_EFFECTS`; a tool missing from `TOOL_EFFECTS`
+counts as a destructive write, so readers cannot call it), and cover it in `tests/`.
 
-Metrics: a call that reaches a handler is counted only by `count_tool_calls` (`metrics.py`), which
-wraps every registry handler and the search tool. The places that refuse arguments before the
-handler (`Tools.get_tool`, `tool_callable` in `mcp_adapter.py`, and the SDK tool branch of `/rpc`
-in `main.py`) count one `validation_error` each. Add no other tool counter.
+Metrics and log: `record_tool_call` (`metrics.py`) is the only place that counts and logs a
+finished call: one `mcp_tool_calls_total` count and one `tool_call` log line, with the outcome
+`success`, `validation_error`, `execution_error`, `forbidden` or `declined`.
+`count_tool_calls` wraps every registry handler and the search tool and calls it, with
+`guard_writes` inside, so that a refusal is counted. The places that refuse arguments before the
+handler (`Tools.get_tool`, `tool_callable`, the SDK tool branch of `/rpc`) call it with
+`validation_error`, and `_CallerMiddleware.on_call_tool` does so for the calls that the SDK's own
+schema check refuses. Add no other tool counter, and no caller label.
 
 ## Authentication & Configuration
 
@@ -93,34 +112,50 @@ log the result. Beware two defaults: `config.py` defaults `SEARCH_MODE` to `remo
 (`SEARCH_API_URL=http://localhost:8000`), the Dockerfile sets the same, and `.env.example` and
 the Compose files set `disabled`.
 
-The HTTP server fails closed (ADR 0009). `create_app` refuses to start when writes are enabled and
-`BUNKERWEB_WEBSOCKET_TOKEN` is empty, unless `MCP_READ_ONLY=true` or `MCP_ALLOW_UNAUTHENTICATED=true`
-(both start with a warning). `BUNKERWEB_LOGS_PATH` always needs a token. A configured token is
-always enforced. `main.py` builds `app = create_app()` at import, so `tests/conftest.py` sets the
-override while it imports the module; a test that builds an app with no token and writes on needs
+The HTTP server fails closed (ADR 0009, ADR 0012). A **credential** is the full token
+(`BUNKERWEB_WEBSOCKET_TOKEN`), the read token (`MCP_READ_TOKEN`) or OIDC (`MCP_OIDC_ISSUER`).
+`create_app` refuses to start when writes are enabled and there is no credential, unless
+`MCP_READ_ONLY=true` or `MCP_ALLOW_UNAUTHENTICATED=true` (both start with a warning).
+`BUNKERWEB_LOGS_PATH` always needs a credential. A configured credential is always enforced.
+`main.py` builds `app = create_app()` at import, so `tests/conftest.py` sets the override while it
+imports the module; a test that builds an app with no credential and writes on needs
 `MCP_ALLOW_UNAUTHENTICATED=true` too. Stdio (`cli.py`) is unaffected.
 
-| Endpoint | Credential (token set) | Host/Origin | Refusal |
+| Endpoint | Credential (when configured) | Host/Origin | Refusal |
 | --- | --- | --- | --- |
-| `/mcp/` | `Authorization: Bearer`; `x-mcp-token` deprecated | SDK check | `401` + `WWW-Authenticate: Bearer realm="bunkerweb-mcp"`, then `421`/`403` |
-| `/rpc` | `Authorization: Bearer`; `x-mcp-token` deprecated | yes | rate limit, `421`/`403`, `401`, `415` unless `application/json` |
-| `/ws` | `Authorization: Bearer`; `?token=` deprecated, no `x-mcp-token` | yes | `ws.close(1008)` before `accept`; clients see HTTP `403` |
+| `/mcp/` | `Authorization: Bearer`; `x-mcp-token` deprecated, static only | SDK check | `401` (with OIDC also `403`, `503`), then `421`/`403` |
+| `/rpc` | `Authorization: Bearer`; `x-mcp-token` deprecated, static only | yes | `421`/`403`, `401` (with OIDC also `403`, `503`), `415` unless `application/json`; `403` for a write by a reader |
+| `/ws` | `Authorization: Bearer`; `?token=` deprecated, static only; no `x-mcp-token` | yes | `ws.close(1008)` before `accept`; clients see HTTP `403`. A reader's write gets the code `forbidden`. Closes when the OIDC token expires |
 | `/tools` | none | yes | `421`/`403` |
+| `/.well-known/oauth-protected-resource` | none; exists with OIDC only | no | `404` |
 | `/health`, `/ready`, `/metrics` | none | no | none |
 
-Token comparison goes through `_token_authorized` and `_token_matches` (constant time, bytes,
-every candidate compared). The token is read once at startup. One `TransportSecuritySettings`
-feeds the SDK `/mcp` app and a `TransportSecurityMiddleware` reused for `/rpc`, `/ws` and
-`/tools`; `MCP_ENABLE_DNS_REBINDING_PROTECTION=false` turns both checks off. `BUNKERWEB_API_TOKEN`
-or Basic credentials authenticate the server to BunkerWeb, not clients to the server; a bearer
-token wins over Basic. The server has no per-client roles. `MCP_READ_ONLY` (default `false`)
-keeps only read tools on every transport; it also removes `create_api_token`, which returns a
-credential. With writes enabled, several tools change or delete BunkerWeb state
-(`delete_service`, `stop_instances`, `install_plugins`, `unban_ips`, ...). Keep that in mind when
-adding tools or changing authentication. `anthropic/requiresUserInteraction` on eight write tools
-is a hint to the client, not a server control.
+With `RATE_LIMIT_ENABLED=true`, `/mcp/` and `/rpc` count a request after the credential check (on
+`/rpc` after Host/Origin too), refused and accepted requests apart, so strangers cannot lock out a
+caller with a credential; a full counter answers `429` instead.
+
+`Authenticator` (`auth.py`) compares every presented value with every static token (constant time,
+bytes) and tries OIDC last, for `Authorization: Bearer` only. Static tokens are read once at
+startup. Each endpoint sets the caller with `as_caller`; `guard_writes` (`tools/registry.py`) reads
+it. In the HTTP server a missing caller cannot write (`Tools(require_caller=True)`). `_build_oidc`
+in `main.py` refuses a half-finished OIDC configuration at startup and publishes `resource` without
+a final slash (ADR 0013).
+
+One `TransportSecuritySettings` feeds the SDK `/mcp` app and a `TransportSecurityMiddleware` reused
+for `/rpc`, `/ws` and `/tools`; `MCP_ENABLE_DNS_REBINDING_PROTECTION=false` turns both checks off.
+`BUNKERWEB_API_TOKEN` or Basic credentials authenticate the server to BunkerWeb, not clients to the
+server; a bearer token wins over Basic. No user token is passed on to BunkerWeb. Permissions are
+read, or read and write. `MCP_READ_ONLY` (default `false`) keeps only read tools on every transport
+and wins over every caller; it also removes `create_api_token`, which returns a credential. With
+writes enabled, several tools change or delete BunkerWeb state (`delete_service`, `stop_instances`,
+`install_plugins`, `unban_ips`, ...). Keep that in mind when adding tools or changing
+authentication. `anthropic/requiresUserInteraction` on eight write tools and the confirmations are
+not server controls.
 
 `BUNKERWEB_REDACT_SECRETS` masks by setting name in registry tool results and withholds upstream error details; logs, custom config text, operator runbooks and docs search are outside it (`docs/security.md`, "Secret Redaction"). Build any API path from `client._segment`, never a raw f-string.
+
+`read_log` masks the credentials for this server whatever that setting says (`_mask_credentials`, `tools/log_handlers.py`).
+Below `DEBUG`, `configure_logging` holds `httpx` and `mcp.server.mcpserver.server` at `WARNING`, and `hpack` stays at `INFO` or above at every level: keep it so, their lines hold arguments or the API token.
 
 ## Build, Test, and Development Commands
 

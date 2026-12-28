@@ -115,6 +115,10 @@ message "SDK ships Skills: replace skills_extension, BW-284". The other fails wh
 Native skill discovery in Claude Code, on a Team login or any other, was not verified. The probe covered the
 wire only (raw HTTP and the SDK client over stdio). One live run of Claude Code against the server remains to do.
 
+Update, 2026-12-23: one live run with Claude Code 2.1.357 against 0.9.0. It read a bundled skill and an
+operator's runbook as MCP resources. Its `/skills` list did not show the server's skills, so native discovery,
+listed above as a positive consequence, was not seen to work.
+
 ### References
 
 - SEP-2640: https://github.com/modelcontextprotocol/modelcontextprotocol/pull/2640

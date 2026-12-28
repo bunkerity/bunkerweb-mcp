@@ -12,23 +12,32 @@ credentials.
 | [Docker autoconf](#docker-autoconf) | BunkerWeb runs with Docker Compose and the autoconf controller. |
 | [Kubernetes](#kubernetes) | BunkerWeb runs from the `bunkerweb-helm` chart. |
 | [Your own runbooks](#your-own-runbooks) | The AI must follow your procedures. |
+| [Sign in with OIDC](#sign-in-with-oidc) | People must sign in with your identity provider. |
 | [Connect a client](#connect-a-client) | The server runs; point Claude Code, Claude Desktop, Cursor or VS Code at it. |
 
 > [!NOTE]
 > Authentication behaviour in this page is that of **0.8.0 and later**. The Linux packages and the
 > `Authorization: Bearer` header first ship in 0.8.0. Older images accept only `x-mcp-token`, and
-> check it only when `BUNKERWEB_LOGS_PATH` is set.
+> check it only when `BUNKERWEB_LOGS_PATH` is set. The read token and OIDC sign-in need **0.9.0 or
+> later**.
 
 ## How clients authenticate (0.8.0 and later)
 
-HTTP clients prove themselves with the shared token `BUNKERWEB_WEBSOCKET_TOKEN`. It is separate
-from the credentials the server uses towards BunkerWeb (`BUNKERWEB_API_TOKEN` or the Basic pair).
+HTTP clients prove themselves with a token. It is separate from the credentials the server uses
+towards BunkerWeb (`BUNKERWEB_API_TOKEN` or the Basic pair). From 0.9.0 there are three kinds, and
+you can use them together:
+
+- `BUNKERWEB_WEBSOCKET_TOKEN`: the full token, read and write.
+- `MCP_READ_TOKEN`: a second token that can only read. It must differ from the full token.
+- An access token from your identity provider: see [Sign in with OIDC](#sign-in-with-oidc).
+
+In the examples below, `<token>` can be either static token.
 
 | Rule | Behaviour |
 | --- | --- |
 | Where the token goes | `Authorization: Bearer <token>`, preferred. `x-mcp-token: <token>` still works but is deprecated. `/ws` takes the bearer header or the deprecated `?token=`. |
-| Where it is checked | `/mcp/`, `/rpc` and `/ws` whenever a token is set, not only with logs. A missing or wrong token gets `401` with `WWW-Authenticate: Bearer realm="bunkerweb-mcp"` on `/mcp/` and `/rpc`; `/ws` refuses the upgrade with HTTP `403`. `/health`, `/ready` and `/metrics` stay open. |
-| Start without a token | Refused when writes are on. Set the token, or set `MCP_READ_ONLY=true`, or set `MCP_ALLOW_UNAUTHENTICATED=true` to accept the risk. |
+| Where it is checked | `/mcp/`, `/rpc` and `/ws` whenever a token or OIDC is configured, not only with logs. A missing or wrong token gets `401` with `WWW-Authenticate: Bearer realm="bunkerweb-mcp"` on `/mcp/` and `/rpc`; `/ws` refuses the upgrade with HTTP `403`. `/health`, `/ready` and `/metrics` stay open. |
+| Start without a credential | Refused when writes are on. Set a token or OIDC, or set `MCP_READ_ONLY=true`, or set `MCP_ALLOW_UNAUTHENTICATED=true` to accept the risk. |
 | Browser clients | A request that carries an `Origin` header gets `403` unless the origin is in `MCP_ALLOWED_ORIGINS`. Command-line and desktop clients send no `Origin`. |
 | Host header | `MCP_ALLOWED_HOSTS` must hold each host a client uses, with and without the port, or `/rpc` and `/tools` answer `421`, `/ws` refuses the upgrade with HTTP `403`, and `/mcp/` answers `421` unless a configured token check rejects the request first with `401` (so with a token set, a missing or wrong token gets `401` even from a disallowed host). `/rpc`, `/tools` and `/ws` check the host first. `/health` still answers `200`. |
 | Reload | The token is read once at startup. Restart the server after changing it. |
@@ -136,13 +145,15 @@ rotation included). An existing `mcp.env` is never edited or replaced.
 ### Set the BunkerWeb API token
 
 The service refuses to start (`ExecStartPre` fails) until `mcp.env` exists, holds a complete API
-credential and a non-empty `BUNKERWEB_WEBSOCKET_TOKEN`. The installer prints these steps when it
-creates `mcp.env`:
+credential and a client credential: a non-empty `BUNKERWEB_WEBSOCKET_TOKEN`, `MCP_READ_TOKEN` or
+`MCP_OIDC_ISSUER` (before 0.9.0, the full token). The installer prints these steps when it creates
+`mcp.env`:
 
 1. Set `API_TOKEN` in `/etc/bunkerweb/api.env`, then `sudo systemctl restart bunkerweb-api`.
 2. Copy that token into `BUNKERWEB_API_TOKEN` in `/etc/bunkerweb-mcp/mcp.env`. Or set both
    `BUNKERWEB_BASIC_USERNAME` and `BUNKERWEB_BASIC_PASSWORD`; one of the two alone is refused.
-3. Keep `BUNKERWEB_WEBSOCKET_TOKEN` non-empty.
+3. Keep `BUNKERWEB_WEBSOCKET_TOKEN` non-empty, or set `MCP_READ_TOKEN` or the OIDC settings
+   instead.
 4. Start the service:
 
    ```bash
@@ -182,9 +193,10 @@ The unit sets these; `mcp.env` overrides them.
 | `SEARCH_MODE` | `disabled` | No search service on the host. |
 | `MCP_ALLOWED_HOSTS` | `localhost,localhost:8080,127.0.0.1,127.0.0.1:8080` | The Host values a loopback client sends. |
 
-Writes are controlled only by `MCP_READ_ONLY`. The package requires the shared token (0.8.0 and
-later) in both modes, so the server always checks it on `/mcp/`, `/rpc` and `/ws`; `/tools`,
-`/health`, `/ready` and `/metrics` stay public.
+`MCP_READ_ONLY=true` stops all writes. With `false`, the full token and OIDC writers can write; the
+read token and OIDC readers cannot. The package requires a client credential in both modes, so the
+server always checks it on `/mcp/`, `/rpc` and `/ws`; `/tools`, `/health`, `/ready` and `/metrics`
+stay public.
 
 ### Logs, port and upgrades
 
@@ -228,11 +240,13 @@ services:
     environment:
       BUNKERWEB_BASE_URL: "http://bw-api:8888"
       BUNKERWEB_API_TOKEN: "${BUNKERWEB_API_TOKEN:?set BUNKERWEB_API_TOKEN}" # API_TOKEN of bw-api
-      # Token MCP clients send. Required: the server refuses to start with writes on and no token.
+      # Full token that MCP clients send. With writes on, the server refuses to start without a
+      # client credential: this token, MCP_READ_TOKEN or MCP_OIDC_ISSUER.
       BUNKERWEB_WEBSOCKET_TOKEN: "${BUNKERWEB_WEBSOCKET_TOKEN:?set BUNKERWEB_WEBSOCKET_TOKEN}"
       # Add every Host a client uses, with and without the port.
       MCP_ALLOWED_HOSTS: "localhost,localhost:8080,127.0.0.1,127.0.0.1:8080,bw-mcp,bw-mcp:8080"
       SEARCH_MODE: "disabled"
+      # MCP_READ_TOKEN: "${MCP_READ_TOKEN:-}" # second token that can only read (0.9.0 or later)
       # Log tools: mount the volume below and uncomment
       # BUNKERWEB_LOGS_PATH: "/var/log/bunkerweb"
       # MCP_READ_ONLY: "true" # drop the write tools
@@ -265,7 +279,9 @@ Notes:
 
 The repository's [docker-compose.yml](../docker-compose.yml) (full demo stack) and
 [docker-compose-mcp-only.yml](../docker-compose-mcp-only.yml) follow the same shape with `build: .`.
-Both require `BUNKERWEB_WEBSOCKET_TOKEN` and publish on loopback.
+Both publish on loopback and pass the read token and the OIDC settings through. The demo stack
+requires `BUNKERWEB_WEBSOCKET_TOKEN`. The MCP-only file leaves the check to the server, which needs
+one client credential.
 
 ### Log tools
 
@@ -297,7 +313,7 @@ Use the snippet from [Docker](#docker) in the autoconf stack unchanged:
 - Log tools use the same `bw-logs` volume as in [Log tools](#log-tools).
 
 To reach it from outside the host, publish the port as shown or put a reverse proxy in front of it;
-both are your choice, and the server has no per-client roles.
+both are your choice. A caller reads, or reads and writes; there are no permissions per tool.
 
 ## Kubernetes
 
@@ -350,9 +366,11 @@ Points to know:
 - **Set `websocket-token` in your Secret**, so the token stays out of the values file. With chart
   1.5.0 or later, the inline `mcp.secrets.websocketToken` value also reaches the pod, and the chart
   generates a token when you give neither a token nor `existingSecret`.
+- **Read token and OIDC.** Pass `MCP_READ_TOKEN` (with `valueFrom.secretKeyRef`) and the `MCP_OIDC_*`
+  and `MCP_PUBLIC_URL` settings through `mcp.extraEnvs` (chart 1.5.0 or later).
 - **External routes.** Keep an Ingress or HTTPRoute behind an access restriction (the chart's
-  whitelist annotations) even with the token set, and add a NetworkPolicy. The server has no
-  per-client roles.
+  whitelist annotations) even with the token set, and add a NetworkPolicy. There are no permissions
+  per tool.
 
 ### Read-only mode and logs
 
@@ -455,10 +473,268 @@ Add `MCP_SKILLS_PATH=/srv/bunkerweb-mcp/skills` to `/etc/bunkerweb-mcp/mcp.env`,
 `sudo systemctl restart bunkerweb-mcp`. If the service does not start, read
 `journalctl -u bunkerweb-mcp`: the message starts with `MCP_SKILLS_PATH` and names the problem.
 
+## Sign in with OIDC
+
+With OIDC (0.9.0 or later), each person signs in with their own account. The MCP client opens the
+browser, gets an access token from your provider and sends it to the server. Read
+[who gets write access](security.md#who-gets-write-access) before you start.
+
+You need:
+
+- a public URL for the MCP endpoint, with HTTPS. Plain `http://` is accepted for `localhost` only;
+- an issuer URL that the server itself can reach over HTTPS;
+- a public client (no client secret) at your provider, with PKCE and the redirect URI
+  `http://localhost:<port>/callback`. Pick any free port and use it again when you connect the client.
+
+Behind a reverse proxy, add the public host name to `MCP_ALLOWED_HOSTS`, and forward
+`/.well-known/oauth-protected-resource` and the paths below it. See
+[Behind a reverse proxy](security.md#behind-a-reverse-proxy).
+
+Write `MCP_PUBLIC_URL` without a final slash, for example `https://mcp.example.com/mcp`, and give the
+client the same address.
+
+### Keycloak
+
+A reader can only read, a writer can read and write, and anyone else is refused. This guide was
+written from a run against **Keycloak 26.5.2** (`start-dev`, plain HTTP on
+localhost) and **Claude Code 2.1.357**. A production Keycloak behind HTTPS, and other MCP clients,
+were not run.
+
+Replace `https://sso.example.com`, `https://mcp.example.com` and the realm name `bunkerweb` with yours.
+The MCP server must be able to reach Keycloak at the same issuer URL that people use in the browser.
+
+#### 1. Realm and roles
+
+1. **Manage realms** → **Create realm**. **Realm name**: `bunkerweb`. **Create**. Skip this if you
+   already have a realm; stay in that realm for every step below.
+2. **Realm roles** → **Create role**. **Role name**: `bunkerweb-reader`. **Save**.
+3. Do the same for `bunkerweb-writer`.
+
+#### 2. Client for the MCP client
+
+1. **Clients** → **Create client**. **Client type**: `OpenID Connect`. **Client ID**: `bunkerweb-mcp`.
+   **Next**.
+2. **Client authentication**: Off (a public client). **Authentication flow**: **Standard flow** only.
+   **PKCE Method**: `S256`. **Next**.
+3. **Valid redirect URIs**: `http://localhost:8765/callback`. This is Claude Code with
+   `--callback-port 8765`. **Save**.
+
+#### 3. Audience
+
+Without this step every token is refused with `401`.
+
+1. **Clients** → `bunkerweb-mcp` → **Client scopes** → `bunkerweb-mcp-dedicated`.
+2. **Configure a new mapper** → **Audience**.
+3. **Name**: `bunkerweb-mcp-audience`. **Included Custom Audience**: `https://mcp.example.com/mcp`.
+   **Add to access token**: On. **Add to ID token**: Off. **Save**.
+
+Put the mapper on the dedicated scope, not on a shared one: tokens of other clients of the realm then
+do not carry the audience and are refused.
+
+#### 4. Say who may write
+
+Pick one of the two.
+
+##### A. Roles in the token (fewer steps)
+
+Nothing more to create in Keycloak. Realm roles are already in the access token, in
+`realm_access.roles`, and a client cannot ask for a role it does not have. Keep **Full scope allowed**
+of the client at its default (On). Server settings:
+
+```bash
+MCP_OIDC_ISSUER=https://sso.example.com/realms/bunkerweb
+MCP_OIDC_AUDIENCE=https://mcp.example.com/mcp
+MCP_PUBLIC_URL=https://mcp.example.com/mcp
+MCP_OIDC_CLAIM=realm_access.roles
+MCP_OIDC_READ_VALUES=bunkerweb-reader
+MCP_OIDC_WRITE_VALUES=bunkerweb-writer
+MCP_OIDC_SCOPES=openid
+```
+
+##### B. Scopes, each tied to a role
+
+> [!WARNING]
+> A scope is something the client asks for. A Keycloak client scope with no role on its **Scope** tab
+> is given to **anyone who signs in and asks**. In the run, with the role removed from
+> `bunkerweb:write`, a reader and a person with no role at all asked for it, got it, and banned an IP.
+> Do step 3 below, and check it.
+
+1. **Client scopes** → **Create client scope**. **Name**: `bunkerweb:read`. **Type**: `None`.
+   **Include in token scope**: On. **Save**.
+2. Do the same for `bunkerweb:write`.
+3. Open `bunkerweb:read` → **Scope** → **Assign role** → **Realm roles** → tick `bunkerweb-reader` →
+   **Assign**. Open `bunkerweb:write` and assign `bunkerweb-writer` the same way. Keycloak states the
+   rule on that tab: "If there are role scope mappings defined, the user must be a member of at least
+   one of the roles."
+4. **Clients** → `bunkerweb-mcp` → **Client scopes** → **Add client scope** → tick `bunkerweb:read`
+   and `bunkerweb:write` → **Add** → **Optional**.
+
+Server settings (the claim `scope` and the two values are the defaults):
+
+```bash
+MCP_OIDC_ISSUER=https://sso.example.com/realms/bunkerweb
+MCP_OIDC_AUDIENCE=https://mcp.example.com/mcp
+MCP_PUBLIC_URL=https://mcp.example.com/mcp
+```
+
+A client asks for both scopes. Keycloak silently leaves out the one the person has no role for: a
+writer's token holds `bunkerweb:write` only, and that is enough to read too.
+
+#### 5. People
+
+For each person:
+
+1. **Users** → **Add user**. Fill **Username**, **Email**, **First name** and **Last name**.
+   **Create**.
+2. **Credentials** → **Set password**. **Temporary**: Off (or On, to make them choose one; not run).
+   **Save**, then **Save password**.
+3. **Role mapping** → **Assign role** → **Realm roles** → tick `bunkerweb-reader` or
+   `bunkerweb-writer` → **Assign**. A person with neither role gets `403`.
+
+#### 6. Server
+
+Set the variables of step 4, and list the public host name in `MCP_ALLOWED_HOSTS`. Restart the server.
+
+#### 7. Claude Code
+
+```bash
+claude mcp add --transport http --scope user \
+  --client-id bunkerweb-mcp --callback-port 8765 \
+  bunkerweb https://mcp.example.com/mcp
+claude mcp login --no-browser bunkerweb
+```
+
+Open the printed address, sign in, and paste the address you are sent to if Claude Code still waits
+for it. (`login` without `--no-browser` opens the browser itself; not run.)
+
+The client ID must be given: Keycloak refuses anonymous client registration by default
+(`403`, policy `Trusted Hosts`).
+
+#### 8. Check it
+
+```bash
+curl -si -X POST https://mcp.example.com/mcp/ | grep -i -E '^(HTTP|www-authenticate)'
+curl -s https://mcp.example.com/.well-known/oauth-protected-resource/mcp
+claude mcp get bunkerweb
+```
+
+(The two `curl` lines were not run as written; the run sent the same requests from a script.)
+
+Expect `401` with `resource_metadata="..."`, then a document whose `resource` is your
+`MCP_PUBLIC_URL` and whose `authorization_servers` holds your issuer, then `✔ Connected`. Then sign in
+once as a reader and once as a writer: the reader's tool list has no write tool (15 tools against 36
+with the default settings and `SEARCH_MODE=disabled`).
+
+#### Tokens, sessions and keys
+
+| Subject | What happens |
+| --- | --- |
+| Access token lifetime | 5 minutes by default (**Realm settings** → **Tokens** → **Access Token Lifespan**, or **Clients** → `bunkerweb-mcp` → **Advanced**). The server accepts a token 30 seconds past its end, and closes a `/ws` connection then. |
+| Removing a role | Counts at the next token refresh. The token in hand keeps its rights until it ends. |
+| Claude Code sessions | Claude Code also asks for `offline_access`, and Keycloak gives it a refresh token with no expiry claim. Signing the user out of their sessions does not end it. |
+| Cutting someone off | **Users** → the user → **Consents** → row `bunkerweb-mcp` → **⋮** → **Revoke** → **Revoke** ends the offline session. Switching the user's **Enabled** off refuses every refresh. Both leave the current access token valid until it ends. |
+| New signing key | **Realm settings** → **Keys** → **Add provider** → **rsa-generated**, with a higher **Priority**. Old tokens keep working. For up to 30 seconds the server may answer `401` to tokens signed with the new key. |
+| Removed or leaked key | The server trusts a key it has cached for up to 5 minutes after Keycloak stops publishing it. The cache is in memory: restart the MCP server to drop it. |
+| Keycloak down | Tokens keep working while the cached keys last (up to 5 minutes). After that, or after a server restart, the answer is `503` with `Retry-After: 10` (`/ws` refuses the upgrade with `403`). Static tokens keep working. |
+
+Send the token in `Authorization: Bearer` only. A token put in `?token=` is refused. The server keeps
+it out of its own log, but a proxy in front may record it.
+
+#### When it fails
+
+| Symptom | Cause |
+| --- | --- |
+| Claude Code says "Authenticated", then `! Needs authentication` | The person has neither role: the server answers `403`. |
+| `401` with `error="invalid_token"` for every person | The audience mapper (step 3) is missing or differs from `MCP_OIDC_AUDIENCE`, or `MCP_OIDC_ISSUER` is not the `iss` of the token. |
+| `503` | The server cannot reach Keycloak. Its log has `OIDC provider unavailable: ...`. |
+
+### Authentik
+
+> [!NOTE]
+> This guide has **not been run** against a real Authentik. It was written from the Authentik source
+> code (version 2026.11.1). Menu names can differ in your version. Test it with a read-only account.
+
+The guide uses a `groups` claim, because a person cannot choose their own groups.
+
+1. **Groups.** Under **Directory** > **Groups**, create `bunkerweb-readers` and `bunkerweb-writers`.
+   Add each person to one of them directly.
+2. **Provider.** Under **Applications** > **Providers**, create an **OAuth2/OpenID Provider**:
+
+   | Field | Value |
+   | --- | --- |
+   | **Provider Name** | `bunkerweb-mcp` |
+   | **Authorization Flow** | Your usual authorization flow |
+   | **Client Type** | **Public** (the default is Confidential) |
+   | **Client ID** | Keep the generated value and copy it |
+   | **Grant Types** | **Authorization Code** and **Refresh token** |
+   | **Redirect URIs/Origins (RegEx)** | Strict: `http://localhost:8765/callback` |
+   | **Signing Key** | A certificate, for example `authentik Self-signed Certificate`. Without it Authentik signs with `HS256`, which the server refuses. |
+   | **Encryption Key** | Leave empty. The server cannot read encrypted tokens. |
+
+3. **Advanced protocol settings** of the same provider:
+
+   | Field | Value |
+   | --- | --- |
+   | **Access Token Validity** | Short, for example `minutes=10` (the default is one hour) |
+   | **Scopes** | Keep `openid`, `email` and `profile`. Add the `offline_access` mapping. |
+   | **Include claims in id_token** | On (the default). It puts `groups` into the access token too. |
+   | **Issuer mode** | Keep the default: a different issuer for each provider |
+
+4. **Application.** Under **Applications** > **Applications**, create an application with the slug
+   `bunkerweb-mcp` and select the provider.
+5. **Server settings.** Replace the host names and the client ID:
+
+   ```bash
+   MCP_OIDC_ISSUER=https://authentik.example.com/application/o/bunkerweb-mcp/
+   MCP_OIDC_AUDIENCE=<client-id>
+   MCP_PUBLIC_URL=https://mcp.example.com/mcp
+   MCP_OIDC_CLAIM=groups
+   MCP_OIDC_READ_VALUES=bunkerweb-readers
+   MCP_OIDC_WRITE_VALUES=bunkerweb-writers
+   MCP_OIDC_SCOPES=openid,profile,offline_access
+   ```
+
+   Keep the final slash of the issuer. `profile` brings the `groups` claim. `offline_access` lets the
+   client renew the access token without a new sign-in.
+6. **Restart** the server, then [connect Claude Code](#connect-claude-code-with-oidc) with the client
+   ID and port `8765`.
+7. **Check** with one account of each group. A reader sees no write tools. The server writes one
+   [`tool_call` log line](OBSERVABILITY.md#tool-call-log) per call, with the user name and
+   `"source": "oidc"`.
+
+If it does not work:
+
+| Sign | Cause |
+| --- | --- |
+| Server log warns that a token is signed with `HS256` | No **Signing Key** on the provider. |
+| `403` with `insufficient_scope` | The person is in neither group, `profile` is not requested, or **Include claims in id_token** is off. |
+| `401` with `invalid_token` | The issuer or the audience differs from the settings, or the client sent a token that does not show that it is an access token. |
+| `503` | The server cannot reach the issuer URL, or does not trust its certificate. See [When the provider is down](security.md#when-the-provider-is-down). |
+
+### Entra ID
+
+Entra ID has not been tested.
+
+### Connect Claude Code with OIDC
+
+```bash
+claude mcp add --transport http --client-id <client-id> --callback-port <port> \
+  bunkerweb https://mcp.example.com/mcp
+```
+
+`<port>` is the port of the redirect URI `http://localhost:<port>/callback`. Give no
+`--header "Authorization: ..."`. Then run `claude mcp login bunkerweb`, or run `/mcp` in Claude Code,
+select `bunkerweb` and sign in in the browser.
+
+Sign-in was run with Claude Code 2.1.357 against Keycloak 26.5.2, with `claude mcp login
+--no-browser`. The `/mcp` menu and `login` without `--no-browser` were not run. Authentik and Entra ID
+are untested.
+
 ## Connect a client
 
-Every example needs the URL with the trailing slash (`/mcp/`) and the token. Replace `<token>` with
-`BUNKERWEB_WEBSOCKET_TOKEN`. On 0.7.x and older, send `x-mcp-token: <token>` instead of the
+Every example needs the URL with the trailing slash (`/mcp/`) and a token. Replace `<token>` with
+`BUNKERWEB_WEBSOCKET_TOKEN`, or with `MCP_READ_TOKEN` for read-only access. To sign in instead, see
+[Sign in with OIDC](#sign-in-with-oidc). On 0.7.x and older, send `x-mcp-token: <token>` instead of the
 `Authorization` header.
 
 ### Claude Code
