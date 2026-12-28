@@ -1,6 +1,8 @@
 """Tests for observability endpoints (metrics, health, readiness)."""
 
 import asyncio
+import json
+from pathlib import Path
 from unittest.mock import patch
 
 import httpx
@@ -241,3 +243,18 @@ class TestTracingIntegration:
 
         response = test_client.get("/health")
         assert response.status_code == 200
+
+
+def test_dashboard_success_rate_leaves_out_refused_calls() -> None:
+    """A refused or declined call is not a failure, as in the ``HighToolErrorRate`` alert."""
+    dashboards = Path(__file__).resolve().parents[1] / "deploy" / "grafana" / "dashboards"
+    ratios = [
+        target["expr"]
+        for path in dashboards.glob("*.json")
+        for panel in json.loads(path.read_text())["panels"]
+        for target in panel.get("targets", [])
+        if 'status="success"' in target["expr"] and "mcp_tool_calls_total" in target["expr"]
+    ]
+    assert len(ratios) == 2
+    for expr in ratios:
+        assert 'mcp_tool_calls_total{status!~"forbidden|declined"}' in expr

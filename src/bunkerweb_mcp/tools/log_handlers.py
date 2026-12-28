@@ -11,11 +11,51 @@ from pathlib import Path
 from typing import Any
 
 from ..exceptions import ToolExecutionError
+from ..redaction import REDACTED
 from .params import EmptyParams, LogsReadParams
 
 MAX_SCAN_BYTES = 1024 * 1024
 MAX_CONTENT_BYTES = 64 * 1024
 LOG_NAME = re.compile(r"^.+\.log(?:[.-]\d.*)?$")
+
+
+# Credentials BunkerWeb can write to a log. They are masked for every caller, whatever
+# BUNKERWEB_REDACT_SECRETS says: reading a log must not hand out the right to write.
+# Each pattern keeps group 1 and replaces the rest of its match.
+_HEADER = r"(?:authorization|x[-_]mcp[-_]token)"  # "authorization" covers Proxy-Authorization
+_NAMED = rf"(?:{_HEADER}|ARGS(?:_GET)?:token)"
+_QUOTED_KEY = rf"{_HEADER}(?:\\*[\"'])?\s*[:=]\s*(?:\[\s*)?"
+# Before "token": the start of a word, or a percent-encoded "?" or "&".
+_TOKEN = r"token(?:(?<![\w-]token)|(?<=3Ftoken)|(?<=26token))"
+_CREDENTIALS = tuple(
+    re.compile(pattern, re.IGNORECASE)
+    for pattern in (
+        # A quoted value: JSON audit log, quoted log format.
+        rf'({_QUOTED_KEY}")[^"\\]*(?:\\.[^"\\]*)*',
+        rf"""({_QUOTED_KEY}(?:\\+"|'))[^"']*""",
+        # A header line of the native audit log: the whole value, quotes included.
+        rf"^([ \t]*(?:proxy-)?{_HEADER}[ \t]*:[ \t]*)(?=[^ \t]).*",
+        # The same inside a longer line, up to the next quote.
+        rf"""({_NAMED}\s*:\s*)(?!\s|(?:\[\s*)?\\*["'])[^"]+""",
+        rf"""({_HEADER}=(?:(?:bearer|basic)(?:\s|%20|\+)+)?)[^\s&"']+""",
+        r"""(bearer(?:\s|%20|\+)+)[^\s"'\\]{8,}""",
+        # ModSecurity rule messages that quote the value of a header or argument.
+        rf"""((?:REQUEST_HEADERS|ARGS(?:_GET)?):(?:proxy-)?(?:{_HEADER}|token)'\s*\(Value:\s*`)[^']*""",
+        rf"(Matched Data: )[^\n]{{0,512}}?(?= found within [A-Z_]+:(?:proxy-)?(?:{_HEADER}|token)\b)",
+        # The query string, plain and percent-encoded.
+        rf"""({_TOKEN}=)[^\s&"]+""",
+        rf"""({_TOKEN}%(?:25)*3D)(?:(?!%(?:25)*26)[^\s&"])+""",
+    )
+)
+
+
+def _mask_credentials(line: str) -> str:
+    lowered = line.casefold()
+    if not any(word in lowered for word in ("authorization", "token", "bearer")):
+        return line
+    for pattern in _CREDENTIALS:
+        line = pattern.sub(rf"\1{REDACTED}", line)
+    return line
 
 
 def _modified_at(timestamp: float) -> str:
@@ -94,8 +134,10 @@ class LogReader:
             cursor_reset = params.cursor is not None and params.cursor > size
             end = size if params.cursor is None else min(params.cursor, size)
             window_start = max(0, end - MAX_SCAN_BYTES)
-            log_file.seek(window_start)
-            content = log_file.read(end - window_start)
+            # One byte more than the window tells whether it starts on a line.
+            read_start = max(0, window_start - 1)
+            log_file.seek(read_start)
+            content = log_file.read(end - read_start)
 
             if end < size and end > 0:
                 log_file.seek(end - 1)
@@ -105,12 +147,15 @@ class LogReader:
 
         content_start = window_start
         partial_window = False
-        if window_start > 0 and content:
+        if window_start > 0:
+            # A line cut at its beginning is never shown: the name in front of a
+            # credential could be the part that is missing.
             first_newline = content.find(b"\n")
-            if first_newline < 0:
+            if first_newline < 0 or first_newline == len(content) - 1:
                 partial_window = True
+                content = b""
             else:
-                content_start += first_newline + 1
+                content_start = read_start + first_newline + 1
                 content = content[first_newline + 1 :]
 
         query = params.query.casefold() if params.query else None
@@ -120,7 +165,8 @@ class LogReader:
         for raw_line in content.splitlines(keepends=True):
             line_start = position
             position += len(raw_line)
-            text = raw_line.rstrip(b"\r\n").decode("utf-8", errors="replace")
+            # Masked before the filter, which would otherwise confirm a token letter by letter.
+            text = _mask_credentials(raw_line.rstrip(b"\r\n").decode("utf-8", errors="replace"))
             if query is None or query in text.casefold():
                 matched_in_window += 1
                 matches.append((line_start, text))

@@ -23,21 +23,28 @@ REDACTED = "***REDACTED***"
 
 # Setting names whose values are secrets: every setting typed "password" in the
 # BunkerWeb plugin.json files, the private key "*_KEY_DATA" file settings,
-# API_TOKEN and DATABASE_URI (may embed credentials). Matched with ``re.search``
+# webhook addresses, API_TOKEN and DATABASE_URI (may embed credentials). Matched with ``re.search``
 # so multiple-setting suffixes (``_1``) and multisite server prefixes
 # (``www.example.com_``) are covered. See docs/adr/0005-secret-redaction.md.
 DEFAULT_REDACT_PATTERN = (
     r"PASSWORD|PASSWD|SECRET|TOKEN|API_?KEY|LICENSE_KEY|PRIVATE_KEY|_KEY_DATA"
-    r"|CREDENTIAL_ITEM|HEADER_VALUE|DATABASE_URI"
+    r"|CREDENTIAL_ITEM|HEADER_VALUE|DATABASE_URI|WEBHOOK_URL"
 )
 
-# Plugins whose whole job cache holds secrets: certbot keys and DNS credentials,
-# custom and self-signed certificate keys, CrowdSec bouncer configuration.
-DEFAULT_SENSITIVE_CACHE_PLUGINS = frozenset({"letsencrypt", "customcert", "selfsigned", "crowdsec"})
+# Plugins whose whole job cache is refused: certbot and ACME keys and DNS credentials,
+# custom and self-signed certificate keys, CrowdSec bouncer configuration, the
+# Prometheus exporter's TLS pair, and ``jobs``, whose failover backup archives the
+# configuration and every other cache file. Covers the administrator-only list of
+# BunkerWeb 1.6.20 (common_utils.is_sensitive_job_cache_file).
+DEFAULT_SENSITIVE_CACHE_PLUGINS = frozenset(
+    {"letsencrypt", "customcert", "selfsigned", "crowdsec", "jobs", "acme", "prometheus_exporter"}
+)
 
-# Cache files holding private keys or registration ids in any other plugin
-# (default-server-cert.key, api-server-cert.key, client-key.pem, instance.id).
-SENSITIVE_CACHE_FILE_PATTERN = re.compile(r"(?:\.key|key\.pem|^instance\.id)$", re.IGNORECASE)
+# Cache files holding secrets in any other plugin (default-server-cert.key, client-key.pem,
+# instance.id, pair.pem), and BunkerWeb's ``secret`` / ``*.secret`` naming for plugins.
+SENSITIVE_CACHE_FILE_PATTERN = re.compile(
+    r"(?:\.key|key\.pem|^instance\.id|^pair\.pem|(?:^|\.)secret(?:\.tgz)?)$", re.IGNORECASE
+)
 
 
 # BunkerWeb v1.6.15 src/api/app/routers/cache.py, _transform_filename:
@@ -120,9 +127,15 @@ class RedactionPolicy:
             file_name: Cache file name, or None.
 
         Returns:
-            True when the plugin belongs to the sensitive set or the file name
-            looks like a private key.
+            True when the plugin belongs to the sensitive set, the file name
+            looks like a secret, or either name is not plain ASCII or ends in
+            white space.
         """
+        # A database collation may equate such a spelling with a protected name.
+        if any(
+            name and (not name.isascii() or name != name.rstrip()) for name in (plugin, file_name)
+        ):
+            return True
         if plugin is not None and plugin.lower() in self.sensitive_cache_plugins:
             return True
         if file_name is None:

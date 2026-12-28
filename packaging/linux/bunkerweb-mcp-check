@@ -25,6 +25,13 @@ fail() {
     exit 1
 }
 
+# White space as the server's str.strip() sees it: tr removes the ASCII one, sed the rest (UTF-8).
+SPACES=$(printf 's/\302[\205\240]//g;s/\341\232\200//g;s/\342\200[\200-\212\250\251\257]//g;s/\342\201\237//g;s/\343\200\200//g')
+
+blank() {
+    [ -z "$(printf '%s' "$1" | LC_ALL=C tr -d '\t\n\013\014\r\034\035\036\037 ' | LC_ALL=C sed "$SPACES")" ]
+}
+
 if [ "${1:-}" = "--steps" ]; then
     steps
     exit 0
@@ -38,7 +45,17 @@ if [ -z "${BUNKERWEB_API_TOKEN:-}" ]; then
     fi
 fi
 
-# Emptiness only: the server checks the values, and that OIDC is complete.
-if [ -z "${BUNKERWEB_WEBSOCKET_TOKEN:-}${MCP_READ_TOKEN:-}${MCP_OIDC_ISSUER:-}" ]; then
+# Presence only: the server checks the values, and that OIDC is complete. A value of only white
+# space is not a credential: the server refuses to start on it, even next to a good one.
+found=
+for name in BUNKERWEB_WEBSOCKET_TOKEN MCP_READ_TOKEN MCP_OIDC_ISSUER; do
+    eval "value=\${$name:-}"
+    [ -n "$value" ] || continue
+    if blank "$value"; then
+        fail "$name holds only white space in /etc/bunkerweb-mcp/mcp.env: set a value, or remove the line if you do not use it."
+    fi
+    found=yes
+done
+if [ -z "$found" ]; then
     fail "no client credential in /etc/bunkerweb-mcp/mcp.env: set BUNKERWEB_WEBSOCKET_TOKEN, MCP_READ_TOKEN or MCP_OIDC_ISSUER."
 fi

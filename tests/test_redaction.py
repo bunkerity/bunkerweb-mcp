@@ -75,6 +75,10 @@ SENSITIVE_SETTINGS = [
     "API_TOKEN",
     "DATABASE_URI",
     "DATABASE_URI_READONLY",
+    # Webhook addresses carry their own secret.
+    "DISCORD_WEBHOOK_URL",
+    "SLACK_WEBHOOK_URL",
+    "WEBHOOK_URL",
 ]
 
 # Settings whose names look sensitive but whose values are not secrets.
@@ -460,6 +464,18 @@ async def test_non_sensitive_write_is_forwarded() -> None:
         ("misc", "default-server-cert.key"),
         ("reverseproxy", "client-key.pem"),
         ("bunkernet", "instance.id"),
+        ("jobs", "folder:_var_tmp_bunkerweb_failover.tgz"),
+        ("acme", "folder:/var/cache/bunkerweb/acme/etc.tgz"),
+        ("prometheus_exporter", "pair.pem"),
+        ("other", "pair.pem"),
+        ("other", "secret"),
+        ("other", "api.secret"),
+        ("other", "folder:_var_cache_x.secret.tgz"),
+        # A database collation may read these as a protected name.
+        ("l\u00e9tsencrypt", "a.txt"),
+        ("letsencrypt ", "a.txt"),
+        ("misc", "default-server-cert.k\u00e9y"),
+        ("misc", "default-server-cert.key "),
     ],
 )
 async def test_cache_fetch_of_sensitive_files_is_refused(plugin: str, file_name: str) -> None:

@@ -5,7 +5,14 @@ from functools import lru_cache
 from pathlib import Path
 from typing import cast
 
-from pydantic import AnyHttpUrl, Field, PositiveInt, SecretStr, field_validator
+from pydantic import (
+    AnyHttpUrl,
+    Field,
+    PositiveInt,
+    SecretStr,
+    ValidationInfo,
+    field_validator,
+)
 from pydantic_settings import BaseSettings
 
 
@@ -252,6 +259,25 @@ class Settings(BaseSettings):
     def empty_is_unset(cls, value: object) -> object:
         """A Compose file passes an unset variable through as an empty one."""
         return None if value == "" else value
+
+    @field_validator("websocket_token", "read_token", mode="before")
+    @classmethod
+    def strip_token(cls, value: object, info: ValidationInfo) -> object:
+        """A token read from a file keeps its line end; one of only white space is refused.
+
+        Reading that one as unset would start a read-only server that answers anyone. An empty
+        value is unset: Compose files pass an unset variable that way.
+        """
+        if not isinstance(value, str):
+            return value
+        token = value.strip()
+        if value and not token:
+            name = cls.model_fields[str(info.field_name)].alias
+            raise ValueError(
+                f"{name} holds only white space. Set a token, or remove the variable if you do "
+                "not use this token."
+            )
+        return token or None
 
     @field_validator("redact_pattern", mode="before")
     @classmethod

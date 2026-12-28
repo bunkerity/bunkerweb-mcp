@@ -11,6 +11,7 @@ import re
 import shutil
 import stat
 import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -202,6 +203,61 @@ def test_check_script_names_every_client_credential(tmp_path: Path) -> None:
     refusal = result.stderr.splitlines()[0]
     for name in ("BUNKERWEB_WEBSOCKET_TOKEN", "MCP_READ_TOKEN", "MCP_OIDC_ISSUER"):
         assert name in refusal
+
+
+CLIENT_CREDENTIALS = ("BUNKERWEB_WEBSOCKET_TOKEN", "MCP_READ_TOKEN", "MCP_OIDC_ISSUER")
+# Everything the server's str.strip() removes; NUL cannot be in the environment.
+WHITE_SPACE = [chr(code) for code in range(1, sys.maxunicode + 1) if chr(code).isspace()]
+
+
+@pytest.mark.parametrize("name", CLIENT_CREDENTIALS)
+@pytest.mark.parametrize(
+    "blank",
+    [" ", "\t", "\n", "\r\n", " \t\x0b\x0c\r\n ", "\u00a0", " \u2028\u3000\t"],
+    ids=ascii,
+)
+def test_check_script_counts_a_blank_credential_as_missing(
+    tmp_path: Path, name: str, blank: str
+) -> None:
+    result = _run_check(tmp_path, {"BUNKERWEB_API_TOKEN": "x", name: blank})
+    assert result.returncode == 1, result.stderr
+    assert name in result.stderr.splitlines()[0]
+    assert "systemctl enable --now bunkerweb-mcp" in result.stderr
+
+
+@pytest.mark.parametrize("name", CLIENT_CREDENTIALS)
+def test_check_script_refuses_a_blank_credential_next_to_a_good_one(
+    tmp_path: Path, name: str
+) -> None:
+    good = {other: "y" for other in CLIENT_CREDENTIALS if other != name}
+    result = _run_check(tmp_path, {"BUNKERWEB_API_TOKEN": "x", **good, name: " "})
+    assert result.returncode == 1, result.stderr
+    assert f"{name} holds only white space" in result.stderr.splitlines()[0]
+
+
+@pytest.mark.parametrize("space", WHITE_SPACE, ids=ascii)
+def test_check_script_knows_the_white_space_of_the_server(tmp_path: Path, space: str) -> None:
+    result = _run_check(
+        tmp_path, {"BUNKERWEB_API_TOKEN": "x", "BUNKERWEB_WEBSOCKET_TOKEN": space * 2}
+    )
+    assert result.returncode == 1, result.stderr
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        " y ",
+        "y\n",
+        "\u00a0y",
+        "p\u00e4ss",
+        "\u00e0",  # ends in the byte of a no-break space
+        "\u00a1\u1681\u200b\u2010\u2027\u3001",  # neighbours of white space
+    ],
+    ids=ascii,
+)
+def test_check_script_accepts_a_token_that_is_not_blank(tmp_path: Path, value: str) -> None:
+    result = _run_check(tmp_path, {"BUNKERWEB_API_TOKEN": "x", "BUNKERWEB_WEBSOCKET_TOKEN": value})
+    assert result.returncode == 0, result.stderr
 
 
 def test_check_script_never_prints_secret_values(tmp_path: Path) -> None:

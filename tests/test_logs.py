@@ -113,3 +113,108 @@ async def test_log_tools_are_opt_in_and_reject_unknown_sources(tmp_path: Path) -
 async def test_logs_list_reports_missing_configured_directory(tmp_path: Path) -> None:
     with pytest.raises(FileNotFoundError, match="logs directory not found"):
         await LogReader(tmp_path / "missing").list_logs(EmptyParams())
+
+
+SECRET = "s3cr3t-Value_9"
+
+# F3: how BunkerWeb can write a caller's credential to a log.
+CREDENTIAL_LINES = [
+    # NGINX access and error logs
+    f'1.2.3.4 - - [23/Dec/2026] "GET /ws?token={SECRET} HTTP/1.1" 101 0 "-" "ua"',
+    f'"GET /ws?a=1&token={SECRET}&b=2 HTTP/1.1" 101',
+    f'referer "https://x/?next=%2Fws%3Ftoken%3D{SECRET}%26a%3D1"',
+    f'referer "https://x/?next=%252Fws%253Ftoken%253D{SECRET}"',
+    f'request: "GET /ws?token={SECRET} HTTP/1.1", upstream: "http://10.0.0.2/ws?token={SECRET}"',
+    f'"-" "Bearer {SECRET}" 200',
+    f'authorization="Bearer {SECRET}" status=200',
+    # ModSecurity audit log, native format (header lines)
+    f"Authorization: Bearer {SECRET}",
+    f"authorization: basic {SECRET}",
+    f"Proxy-Authorization: Basic {SECRET}",
+    f"x-mcp-token: {SECRET}",
+    f'Authorization: Digest username="u", response="{SECRET}"',
+    f"Authorization: {SECRET}",
+    # ModSecurity audit log, JSON format
+    f'{{"headers":{{"Host":"h","Authorization":"Bearer {SECRET}"}}}}',
+    f'{{"headers": {{"x-mcp-token": "{SECRET}"}}}}',
+    f'{{"proxy-authorization":["Basic {SECRET}"]}}',
+    f'{{"Authorization":"Digest u=\\"a\\", r={SECRET}"}}',
+    f'{{"raw":"{{\\"Authorization\\":\\"Custom {SECRET}\\"}}"}}',
+    f'{{"uri":"/ws?token={SECRET}"}}',
+    # ModSecurity rule messages that quote the header or argument
+    f"against variable `REQUEST_HEADERS:Authorization' (Value: `Custom {SECRET}' )",
+    f"against variable `ARGS:token' (Value: `{SECRET}' )",
+    f'[data "Matched Data: {SECRET} found within REQUEST_HEADERS:x-mcp-token: {SECRET}"]',
+    f'[data "found within ARGS:token: {SECRET}"]',
+    # A value that begins like a marker or a list, in the middle of a line.
+    f"upstream sent header: Authorization: *{SECRET}",
+    f"upstream sent header: x-mcp-token: [{SECRET}",
+    f"upstream sent header: x-mcp-token: \\{SECRET}",
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("line", CREDENTIAL_LINES)
+async def test_logs_read_masks_credentials(tmp_path: Path, line: str) -> None:
+    root = tmp_path / "logs"
+    _write(root / "access.log", line.encode() + b"\n")
+    reader = LogReader(root)
+
+    result = await reader.read_logs(LogsReadParams(source="access.log"))
+    # The filter sees the masked text, so it cannot confirm a token letter by letter.
+    probe = await reader.read_logs(LogsReadParams(source="access.log", query=SECRET[:4]))
+
+    assert SECRET not in result["lines"][0]
+    assert "***REDACTED***" in result["lines"][0]
+    assert probe["lines"] == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "line",
+    [
+        "client sent no Authorization header",
+        '"GET /a?api_token_id=3&tokens=4 HTTP/1.1" 200',
+        '{"Authorization":"x","uri":"/kept"}',
+    ],
+)
+async def test_logs_read_keeps_the_rest_of_the_line(tmp_path: Path, line: str) -> None:
+    root = tmp_path / "logs"
+    _write(root / "access.log", line.encode() + b"\n")
+
+    result = await LogReader(root).read_logs(LogsReadParams(source="access.log"))
+
+    assert result["lines"] == [line.replace('"x"', '"***REDACTED***"')]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("tail", [b"", b"\n"])
+async def test_logs_read_never_shows_a_line_without_its_beginning(
+    tmp_path: Path, tail: bytes
+) -> None:
+    root = tmp_path / "logs"
+    # The window starts right after "Authorization: Bearer ", so the name is outside it.
+    head = b"old\nAuthorization: Bearer "
+    rest = SECRET.encode() + b" " * (MAX_SCAN_BYTES - len(SECRET) - len(tail)) + tail
+    _write(root / "api.log", head + rest)
+    reader = LogReader(root)
+
+    result = await reader.read_logs(LogsReadParams(source="api.log"))
+
+    assert result["lines"] == []
+    assert result["content_truncated"] is True
+    # Paging moves back instead of repeating the same window.
+    assert result["next_cursor"] == len(head)
+    older = await reader.read_logs(LogsReadParams(source="api.log", cursor=len(head)))
+    assert older["lines"] == ["old"]
+
+
+@pytest.mark.asyncio
+async def test_logs_read_keeps_a_line_that_starts_at_the_window(tmp_path: Path) -> None:
+    root = tmp_path / "logs"
+    _write(root / "api.log", b"old\n" + b"y" * (MAX_SCAN_BYTES - 1) + b"\n")
+
+    result = await LogReader(root).read_logs(LogsReadParams(source="api.log"))
+
+    assert result["lines"][0].startswith("yyy")
+    assert result["next_cursor"] == 4

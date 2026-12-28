@@ -17,6 +17,7 @@ from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 from prometheus_client import REGISTRY
 
+from bunkerweb_mcp.cli import run_stdio
 from bunkerweb_mcp.config import Settings, get_settings
 from bunkerweb_mcp.exceptions import BunkerWebError
 from bunkerweb_mcp.main import create_app
@@ -633,6 +634,137 @@ def test_bad_mcp_rate_limit_stops_the_start(monkeypatch: pytest.MonkeyPatch) -> 
             RATE_LIMIT_ENABLED=True,
             RATE_LIMIT_MCP="soon",
         )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("endpoint", ["mcp", "rpc"])
+async def test_refused_callers_do_not_use_up_the_limit_of_accepted_ones(
+    monkeypatch: pytest.MonkeyPatch, endpoint: str
+) -> None:
+    limit = {f"RATE_LIMIT_{endpoint.upper()}": "2/minute"}
+    app, _ = _build(monkeypatch, RATE_LIMIT_ENABLED=True, BUNKERWEB_WEBSOCKET_TOKEN=FULL, **limit)
+    async with _http(app) as client:
+
+        async def send(token: str | None, **headers: str) -> int:
+            if endpoint == "mcp":
+                return (await _mcp(client, "tools/list", {}, token)).status_code
+            body = {"tool": "ping_api"}
+            headers = {**_bearer(token), **headers}
+            return (await client.post("/rpc", json=body, headers=headers)).status_code
+
+        refused = [await send(None) for _ in range(3)]
+        accepted = [await send(FULL) for _ in range(3)]
+        if endpoint == "rpc":
+            # A foreign Origin is a refusal too.
+            assert await send(FULL, origin="http://evil.example") == 429
+
+    assert refused == [401, 401, 429]
+    assert accepted == [200, 200, 429]
+
+
+_TOKEN_NAMES = ["BUNKERWEB_WEBSOCKET_TOKEN", "MCP_READ_TOKEN"]
+_BLANKS = [" ", "  \n", "\t", "\r\n", "\x0b\x0c", "\u00a0", "\u2003\u3000"]
+
+
+def _start_as_packaged(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, env: dict[str, str]
+) -> None:
+    """Start the app from the environment, with the defaults of the Linux unit."""
+    monkeypatch.chdir(tmp_path)  # no .env file
+    monkeypatch.delenv("MCP_ALLOW_UNAUTHENTICATED", raising=False)
+    for name, value in {"MCP_READ_ONLY": "true", "SEARCH_MODE": "disabled", **env}.items():
+        monkeypatch.setenv(name, value)
+    get_settings.cache_clear()
+    try:
+        create_app()
+    finally:
+        get_settings.cache_clear()
+
+
+@pytest.mark.parametrize("blank", _BLANKS, ids=ascii)
+@pytest.mark.parametrize("name", _TOKEN_NAMES)
+def test_a_blank_token_stops_the_start(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, name: str, blank: str
+) -> None:
+    with pytest.raises(ValueError, match=f"{name} holds only white space"):
+        _start_as_packaged(monkeypatch, tmp_path, {name: blank})
+
+
+@pytest.mark.parametrize(
+    "credential",
+    [
+        {"BUNKERWEB_WEBSOCKET_TOKEN": FULL},
+        {"MCP_READ_TOKEN": READ},
+        {
+            "MCP_OIDC_ISSUER": "https://id.example.com",
+            "MCP_OIDC_AUDIENCE": "bunkerweb-mcp",
+            "MCP_PUBLIC_URL": "https://mcp.example.com/mcp",
+        },
+    ],
+    ids=["full-token", "read-token", "oidc"],
+)
+@pytest.mark.parametrize("name", _TOKEN_NAMES)
+def test_a_blank_token_next_to_a_credential_stops_the_start(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, name: str, credential: dict[str, str]
+) -> None:
+    with pytest.raises(ValueError, match=f"{name} holds only white space"):
+        _start_as_packaged(monkeypatch, tmp_path, {**credential, name: " "})
+
+
+@pytest.mark.parametrize("name", _TOKEN_NAMES)
+def test_an_empty_token_is_unset(name: str) -> None:
+    settings = Settings(_env_file=None, **{name: ""})  # type: ignore[call-arg]
+    assert settings.get_websocket_token() is None
+    assert settings.get_read_token() is None
+
+
+@pytest.mark.parametrize("blank", _BLANKS, ids=ascii)
+@pytest.mark.parametrize(
+    "others",
+    [
+        {},
+        {"MCP_OIDC_AUDIENCE": "bunkerweb-mcp", "MCP_PUBLIC_URL": "https://mcp.example.com/mcp"},
+        {"BUNKERWEB_WEBSOCKET_TOKEN": FULL},
+    ],
+    ids=["alone", "complete", "next-to-token"],
+)
+def test_a_blank_oidc_issuer_stops_the_start(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, others: dict[str, str], blank: str
+) -> None:
+    with pytest.raises(RuntimeError, match="MCP_OIDC_ISSUER"):
+        _start_as_packaged(monkeypatch, tmp_path, {**others, "MCP_OIDC_ISSUER": blank})
+
+
+@pytest.mark.parametrize("name", _TOKEN_NAMES)
+@pytest.mark.asyncio
+async def test_a_blank_token_stops_stdio_too(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, name: str
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv(name, " ")
+    get_settings.cache_clear()
+    try:
+        with pytest.raises(ValueError, match=f"{name} holds only white space"):
+            await run_stdio()
+    finally:
+        get_settings.cache_clear()
+
+
+@pytest.mark.parametrize(("full", "read"), [(FULL, f"{FULL}\n"), (f" {FULL}\n", FULL)])
+def test_tokens_differing_only_in_spaces_are_the_same(
+    monkeypatch: pytest.MonkeyPatch, full: str, read: str
+) -> None:
+    with pytest.raises(RuntimeError, match="must differ"):
+        _build(monkeypatch, BUNKERWEB_WEBSOCKET_TOKEN=full, MCP_READ_TOKEN=read)
+
+
+@pytest.mark.asyncio
+async def test_a_token_read_from_a_file_with_a_line_end_works(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app, _ = _build(monkeypatch, BUNKERWEB_WEBSOCKET_TOKEN=f"{FULL}\n")
+    async with _http(app) as client:
+        assert (await _mcp(client, "tools/list", {}, FULL)).status_code == 200
 
 
 # --- BW-3376 ----------------------------------------------------------------------------------

@@ -275,13 +275,18 @@ def create_app() -> FastAPI:
             except ValueError as exc:
                 raise RuntimeError(f"Invalid {setting} {spec!r}: {exc}") from exc
 
-    def enforce_rate_limit(request: Request, endpoint: str) -> None:
-        """Raise 429 once the caller's address exhausts the limit on ``endpoint``."""
+    def enforce_rate_limit(request: Request, endpoint: str, *, refused: bool = False) -> None:
+        """Raise 429 once the caller's address exhausts the limit on ``endpoint``.
+
+        Refused and accepted requests have their own counters, so that a stranger behind the
+        same address cannot lock out the holder of a credential.
+        """
         entry = http_items.get(endpoint)
         if entry is None:
             return
         item, spec = entry
-        if not http_limits.hit(item, endpoint, get_remote_address(request)):
+        bucket = f"{endpoint}-refused" if refused else endpoint
+        if not http_limits.hit(item, bucket, get_remote_address(request)):
             raise HTTPException(
                 status_code=status.HTTP_429_TOO_MANY_REQUESTS,
                 detail=f"Rate limit exceeded: {spec}",
@@ -310,8 +315,12 @@ def create_app() -> FastAPI:
             return
         request = Request(scope)
         try:
+            try:
+                caller = await authenticate(request)
+            except HTTPException:
+                enforce_rate_limit(request, "mcp", refused=True)
+                raise
             enforce_rate_limit(request, "mcp")
-            caller = await authenticate(request)
         except HTTPException as exc:
             response = JSONResponse(
                 status_code=exc.status_code, content={"detail": exc.detail}, headers=exc.headers
@@ -370,11 +379,14 @@ def create_app() -> FastAPI:
         request: Request,
         tools: Tools = Depends(get_tools),
     ) -> JSONResponse:
-        enforce_rate_limit(request, "rpc")
-
         # Host/Origin, then token; both run before the body is read.
-        await check_http_origin(request)
-        caller = await authenticate(request)
+        try:
+            await check_http_origin(request)
+            caller = await authenticate(request)
+        except HTTPException:
+            enforce_rate_limit(request, "rpc", refused=True)
+            raise
+        enforce_rate_limit(request, "rpc")
         with as_caller(caller):
             return await run_rpc(request, tools)
 
