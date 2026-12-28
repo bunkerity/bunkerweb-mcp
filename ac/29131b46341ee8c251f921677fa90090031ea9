@@ -1,0 +1,93 @@
+tests/test_linux_packaging.py
+  s_5a996c8518b608::t_c785c87cae042b 179-181,200-206,238-245,249-251,798-801
+src/bunkerweb_mcp/auth.py
+  s_5a996c8518b608::t_bc3a38194efd6c 15-17,73-78,85-87,99-108,124-129,134,141-143,145,147,157-188
+  s_5a996c8518b608::t_f0abe1ad2fd0fb 6,9,11
+packaging/linux/mcp.env.template
+  s_5a996c8518b608::t_3af2f471298ecf 17-22,24-27,30-40,43,46-47
+  s_ab83a254f9437d::t_731956f3bcc1b8 28-29
+src/bunkerweb_mcp/main.py
+  s_ab83a254f9437d::t_731956f3bcc1b8 143-144
+  s_5a996c8518b608::t_e22b618c14a535 469,478-479
+  s_5a996c8518b608::t_bc3a38194efd6c 9-10,12,15,30,34,45-142,145-154,160,165-166,179,315
+  s_5a996c8518b608::t_4f14d2a6df3154 471,477
+  s_ab83a254f9437d::t_5cad16b0bcdd65 167,172,180-181,312-314,316-319,466-467,480-488
+requirements-dev.txt
+  s_d665d29892d427::t_df6332e5052cc9 2085
+requirements.in
+  s_d665d29892d427::t_df6332e5052cc9 9
+tests/test_main.py
+  s_5a996c8518b608::t_bc3a38194efd6c 37-39
+src/bunkerweb_mcp/oidc.py
+  s_5a996c8518b608::t_bc3a38194efd6c 41,44,70,105,149,286,319
+  s_d665d29892d427::t_fd40b7a444f869 82-86
+  s_ab83a254f9437d::t_731956f3bcc1b8 173-178
+  s_d665d29892d427::t_be0ef35ea7b8d1 1-40,43,45-69,71-81,87-104,106-148,150-172,179-285,287-318,320-321
+  s_ab83a254f9437d::t_7c3664fa871c5f 42
+tests/test_deploy_config.py
+  s_5a996c8518b608::t_c785c87cae042b 15-24,33-37,40-42,63-72,74-78
+requirements.txt
+  s_d665d29892d427::t_df6332e5052cc9 736-738
+packaging/linux/bunkerweb-mcp-check
+  s_5a996c8518b608::t_3af2f471298ecf 3,15-16,41-42
+  s_ab83a254f9437d::t_b270a7c3362dca 43-44
+tests/test_oidc.py
+  s_d665d29892d427::t_0c113ff6c8aaf5 624
+  s_5a996c8518b608::t_ebe17e8e46a347 208-221,338-341,445-449,843-844,847,897
+  s_d665d29892d427::t_fd40b7a444f869 104-105,266-268,361,370,376,381,408,412,462,650,731
+  s_d665d29892d427::t_0fa61c32a60047 838-842,845-846,856
+  s_ab83a254f9437d::t_731956f3bcc1b8 943-953
+  s_d665d29892d427::t_6d50dec25df4ab 1-103,110-207,222-265,269-337,342-360,362-369,371-375,377-380,382-407,409-411,413-444,450-461,463-623,625-649,651-730,732-837,852,855,858-859,863,870,874-875,888,913,925-926,931,934,939-942,954-972
+  s_ab83a254f9437d::t_534f3251eb27e5 106-109,848-851,853-854,857,860-862,864-869,871-873,876-887,889-896,898-912,914-924,927-930,932-933,935-938
+tests/test_oidc_http.py
+  s_ab83a254f9437d::t_731956f3bcc1b8 457-469,471-475,477
+  s_5a996c8518b608::t_2220a5fbbd07ab 36,45,47-51,178,308,573
+  s_5a996c8518b608::t_ec0d73caa7c643 15-16
+  s_5a996c8518b608::t_7c5fbe5e5219d9 1-14,17-35,37-44,46,52-177,179-307,309-456,470,476,478-572,574-588
+packaging/linux/smoke-test.sh
+  s_5a996c8518b608::t_3af2f471298ecf 376-387
+docker-compose-mcp-only.yml
+  s_5a996c8518b608::t_3af2f471298ecf 12-24
+tests/test_prestart_check.py
+  s_5a996c8518b608::t_c785c87cae042b 18-19,59-75,77-82
+src/bunkerweb_mcp/config.py
+  s_5a996c8518b608::t_bc3a38194efd6c 70-106,236-237,241
+  s_ab83a254f9437d::t_6c9a05b9008459 239
+  s_ab83a254f9437d::t_f446d3fb97dc94 238,240
+docker-compose.yml
+  s_5a996c8518b608::t_3af2f471298ecf 76-85
+pyproject.toml
+  s_d665d29892d427::t_df6332e5052cc9 34
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "ac29131b46341ee8c251f921677fa90090031ea9",
+  "prompts": {},
+  "sessions": {
+    "s_5a996c8518b608": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "63949b22-42eb-4b82-adb0-7fe3b4040604",
+        "model": "claude-sonnet-5-6"
+      },
+      "human_author": "TheophileDiot <tdiot@bunkerity.com>"
+    },
+    "s_ab83a254f9437d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "70bd81e1-988e-4f1a-8991-d1b8bd5bfc52",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "TheophileDiot <tdiot@bunkerity.com>"
+    },
+    "s_d665d29892d427": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5d40f506-5228-4185-9538-a4e6f13ee47f",
+        "model": "claude-sonnet-5-6"
+      },
+      "human_author": "TheophileDiot <tdiot@bunkerity.com>"
+    }
+  }
+}
