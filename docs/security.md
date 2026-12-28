@@ -67,7 +67,8 @@ API tokens through `create_api_token`. Prefer a credential, or `MCP_READ_ONLY=tr
 
 The `x-mcp-token` header and the `?token=` query parameter are deprecated aliases that remain for
 clients written against 0.7.x and older. A token in a URL leaks into the logs of a proxy in front
-(the server cuts the query string from its own), so move `/ws` clients to the `Authorization` header.
+(the server cuts the query string from its own logs and trace spans), so move `/ws` clients to the
+`Authorization` header.
 Never put an OIDC token in a URL: the server refuses it, but a proxy may already have written it to
 its log.
 

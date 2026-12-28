@@ -18,15 +18,51 @@ from opentelemetry.exporter.otlp.proto.grpc.trace_exporter import OTLPSpanExport
 from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
 from opentelemetry.instrumentation.httpx import HTTPXClientInstrumentor
 from opentelemetry.sdk.resources import Resource
-from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace import ReadableSpan, TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor, ConsoleSpanExporter
+from opentelemetry.util.http import OTEL_INSTRUMENTATION_HTTP_CAPTURE_HEADERS_SANITIZE_FIELDS
 
 from . import __version__
 
 if TYPE_CHECKING:
     from fastapi import FastAPI
+    from starlette.types import Scope
 
 LOGGER = logging.getLogger(__name__)
+
+# Matched anywhere in a header name; ``location`` can repeat a query string (``?token=``).
+_CREDENTIAL_HEADERS = ("authorization", "cookie", "x-mcp-token", "location")
+
+
+def _drop_query_string(span: trace.Span, scope: Scope) -> None:
+    """Cut the query string from a server span: the one of ``/ws?token=`` is a credential.
+
+    Args:
+        span: Server span, with the request attributes already set
+        scope: ASGI scope of the request (unused)
+    """
+    if not isinstance(span, ReadableSpan):
+        return
+    attributes = dict(span.attributes or {})
+    # Names of both HTTP semantic conventions; OTEL_SEMCONV_STABILITY_OPT_IN picks them.
+    for key in ("http.url", "http.target", "url.full"):
+        if key in attributes:
+            span.set_attribute(key, str(attributes[key]).partition("?")[0])
+    if "url.query" in attributes:
+        span.set_attribute("url.query", "")
+
+
+def _mask_credential_headers() -> None:
+    """Add the credential headers to the fields both instrumentations mask.
+
+    They read the variable when they instrument, and only the FastAPI one takes a parameter.
+    """
+    name = OTEL_INSTRUMENTATION_HTTP_CAPTURE_HEADERS_SANITIZE_FIELDS
+    # No empty field may come out of this: it would match every header.
+    fields = os.environ[name].split(",") if os.environ.get(name) else []
+    known = {field.strip() for field in fields}
+    fields += [field for field in _CREDENTIAL_HEADERS if field not in known]
+    os.environ[name] = ",".join(fields)
 
 
 def setup_tracing(app: FastAPI, service_name: str = "mcp-bunkerweb") -> None:
@@ -75,8 +111,10 @@ def setup_tracing(app: FastAPI, service_name: str = "mcp-bunkerweb") -> None:
     # Set global tracer provider
     trace.set_tracer_provider(provider)
 
+    _mask_credential_headers()
+
     # Auto-instrument FastAPI
-    FastAPIInstrumentor.instrument_app(app)
+    FastAPIInstrumentor.instrument_app(app, server_request_hook=_drop_query_string)
     LOGGER.info("FastAPI auto-instrumentation enabled")
 
     # Auto-instrument httpx client

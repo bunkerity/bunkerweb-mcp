@@ -171,7 +171,7 @@ token.
 Tracing is configured via environment variables:
 
 ```bash
-# Enable/disable tracing (default: true)
+# Enable/disable tracing (default: false)
 OTEL_TRACING_ENABLED=true
 
 # OTLP endpoint for trace export (default: http://jaeger:4317)
@@ -187,6 +187,15 @@ The server automatically instruments:
 
 - **FastAPI endpoints** - HTTP request spans
 - **httpx client** - Outgoing HTTP request spans
+
+Spans of incoming requests hold the path, never the query string. Apart from `Host` and
+`User-Agent`, headers are recorded only when you set an
+`OTEL_INSTRUMENTATION_HTTP_CAPTURE_HEADERS_*` variable. Captured values of headers whose name
+contains `authorization`, `cookie`, `x-mcp-token` or `location` then show as `[REDACTED]`
+(`Location` can repeat a query string). To mask more, list header names or regular expressions in
+`OTEL_INSTRUMENTATION_HTTP_CAPTURE_HEADERS_SANITIZE_FIELDS`, separated by commas; the server adds
+its own to them. It does not know which other headers carry a credential, such as one a reverse
+proxy of yours adds: list those yourself.
 
 ### Custom Spans
 

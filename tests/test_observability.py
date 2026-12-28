@@ -2,6 +2,9 @@
 
 import asyncio
 import json
+import os
+import subprocess
+import sys
 from pathlib import Path
 from unittest.mock import patch
 
@@ -243,6 +246,199 @@ class TestTracingIntegration:
 
         response = test_client.get("/health")
         assert response.status_code == 200
+
+
+# A subprocess: the tracer provider, both instrumentations and the semantic convention are
+# set once per process.
+_TRACED_REQUESTS = """
+from opentelemetry import trace
+from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+from starlette.testclient import TestClient
+
+from bunkerweb_mcp import tracing
+
+memory = InMemorySpanExporter()
+tracing.OTLPSpanExporter = lambda **_: memory
+from bunkerweb_mcp.main import app
+
+with TestClient(app) as client:
+    for token in ("probe-accepted-token", "probe-refused-token"):
+        try:
+            with client.websocket_connect(f"/ws?token={token}") as ws:
+                ws.send_text('{"id": 1, "tool": "no_such_tool", "params": {}}')
+                ws.receive_text()
+        except Exception:
+            assert token == "probe-refused-token"
+    for path in ("/health", "/tools", "/rpc", "/mcp", "/mcp/", "/no-such-path"):
+        client.post(f"{path}?token=probe-accepted-token&x=probe%23encoded")
+        client.get(f"{path}?probe-bare-query")
+
+trace.get_tracer_provider().force_flush()
+spans = memory.get_finished_spans()
+assert sum(span.kind is trace.SpanKind.SERVER for span in spans) >= 14
+leaks = [(span.name, span.to_json()) for span in spans if "probe" in span.to_json()]
+assert not leaks, leaks[:3]
+urls = [str(span.attributes.get(key)) for span in spans for key in ("http.url", "url.path")]
+assert any(url.endswith("/ws") for url in urls), urls
+"""
+
+
+@pytest.mark.parametrize("semconv", ["", "http", "http/dup"])
+def test_spans_hold_no_query_string(semconv: str, tmp_path: Path) -> None:
+    """A query string can be a credential (``/ws?token=``), so no span may hold one."""
+    env = os.environ | {
+        "BUNKERWEB_WEBSOCKET_TOKEN": "probe-accepted-token",
+        "BUNKERWEB_BASE_URL": "http://127.0.0.1:9",
+        "MCP_ALLOWED_HOSTS": "testserver",
+        "OTEL_SEMCONV_STABILITY_OPT_IN": semconv,
+        "OTEL_TRACING_ENABLED": "true",
+        "SEARCH_MODE": "disabled",
+    }
+    child = subprocess.run(
+        [sys.executable, "-c", _TRACED_REQUESTS],
+        cwd=tmp_path,  # away from the checkout's ``.env``
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert child.returncode == 0, child.stderr[-3000:]
+
+
+# Every header captured on both sides, with a stub in BunkerWeb's place.
+_TRACED_HEADERS = """
+import asyncio
+import base64
+import os
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+from opentelemetry import trace
+from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+from starlette.testclient import TestClient
+
+sent = []
+
+
+class Stub(BaseHTTPRequestHandler):
+    def do_GET(self):
+        sent.append(self.headers["Authorization"])
+        self.send_response(200)
+        for name, value in (
+            ("Content-Type", "application/json"),
+            ("Content-Length", "2"),
+            ("Set-Cookie", "session=probe-upstream-cookie"),
+            ("X-Stub", "kept-answer"),
+        ):
+            self.send_header(name, value)
+        self.end_headers()
+        self.wfile.write(b"{}")
+
+
+stub = ThreadingHTTPServer(("127.0.0.1", 0), Stub)
+threading.Thread(target=stub.serve_forever, daemon=True).start()
+os.environ["BUNKERWEB_BASE_URL"] = f"http://127.0.0.1:{stub.server_port}"
+
+from bunkerweb_mcp import tracing
+
+memory = InMemorySpanExporter()
+tracing.OTLPSpanExporter = lambda **_: memory
+from bunkerweb_mcp.client import BunkerWebClient
+from bunkerweb_mcp.config import Settings
+from bunkerweb_mcp.main import app
+
+headers = {
+    "Authorization": "Bearer probe-accepted-token",
+    "Proxy-Authorization": "Basic probe-proxy",
+    "x-mcp-token": "probe-accepted-token",
+    "Cookie": "session=probe-cookie",
+    "X-Operator-Secret": "probe-operator",
+    "X-Harmless": "kept-value",
+}
+
+
+async def basic_ping():
+    settings = Settings(
+        BUNKERWEB_API_TOKEN="",
+        BUNKERWEB_BASIC_USERNAME="user",
+        BUNKERWEB_BASIC_PASSWORD="probe-password",
+    )
+    client = BunkerWebClient(settings)
+    await client.ping()
+    await client.close()
+
+
+with TestClient(app) as client:
+    with client.websocket_connect("/ws", headers=headers) as ws:
+        ws.send_text('{"id": 1, "tool": "ping_api", "params": {}}')
+        ws.receive_text()
+    client.get("/tools", headers=headers)
+    redirect = client.post(
+        "/mcp?token=probe-query-token", headers=headers, follow_redirects=False
+    )
+    assert "probe-query-token" in redirect.headers["location"]
+asyncio.run(basic_ping())
+
+basic = base64.b64encode(b"user:probe-password").decode()
+assert sent == ["Bearer probe-api-token", f"Basic {basic}"], sent
+
+# A second setup must not grow the list of masked fields.
+name = "OTEL_INSTRUMENTATION_HTTP_CAPTURE_HEADERS_SANITIZE_FIELDS"
+masked = os.environ.get(name)
+tracing.setup_tracing(app)
+assert os.environ.get(name) == masked
+
+trace.get_tracer_provider().force_flush()
+spans = memory.get_finished_spans()
+secrets = ["probe-accepted", "probe-api", "probe-proxy", "probe-cookie", "probe-upstream"]
+secrets += ["probe-query", "probe-password", basic]
+if os.environ.get(name, "").startswith("x-operator-secret"):
+    secrets.append("probe-operator")
+leaks = [
+    (span.name, secret, span.to_json())
+    for span in spans
+    for secret in secrets
+    if secret in span.to_json()
+]
+assert not leaks, leaks[:3]
+attributes = [item for span in spans for item in span.attributes.items()]
+for item in (
+    ("http.request.header.x_harmless", ("kept-value",)),
+    ("http.response.header.x_stub", ("kept-answer",)),
+    ("http.request.header.authorization", ("[REDACTED]",)),
+):
+    assert item in attributes, item
+"""
+
+
+@pytest.mark.parametrize("operator", ["", "x-operator-secret"])
+@pytest.mark.parametrize("semconv", ["", "http/dup"])
+def test_spans_mask_credential_headers(semconv: str, operator: str, tmp_path: Path) -> None:
+    """Capturing every header records no credential, and keeps the operator's own masks."""
+    env = os.environ | {
+        "BUNKERWEB_API_TOKEN": "probe-api-token",
+        "BUNKERWEB_WEBSOCKET_TOKEN": "probe-accepted-token",
+        "MCP_ALLOWED_HOSTS": "testserver",
+        "OTEL_INSTRUMENTATION_HTTP_CAPTURE_HEADERS_SANITIZE_FIELDS": operator,
+        "OTEL_INSTRUMENTATION_HTTP_CAPTURE_HEADERS_SERVER_REQUEST": ".*",
+        "OTEL_INSTRUMENTATION_HTTP_CAPTURE_HEADERS_SERVER_RESPONSE": ".*",
+        "OTEL_INSTRUMENTATION_HTTP_CAPTURE_HEADERS_CLIENT_REQUEST": ".*",
+        "OTEL_INSTRUMENTATION_HTTP_CAPTURE_HEADERS_CLIENT_RESPONSE": ".*",
+        "OTEL_SEMCONV_STABILITY_OPT_IN": semconv,
+        "OTEL_TRACING_ENABLED": "true",
+        "SEARCH_MODE": "disabled",
+    }
+    child = subprocess.run(
+        [sys.executable, "-c", _TRACED_HEADERS],
+        cwd=tmp_path,  # away from the checkout's ``.env``
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert child.returncode == 0, child.stderr[-3000:]
 
 
 def test_dashboard_success_rate_leaves_out_refused_calls() -> None:
