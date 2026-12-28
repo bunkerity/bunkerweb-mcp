@@ -61,6 +61,12 @@ class Settings(BaseSettings):
         "unless MCP_READ_ONLY or MCP_ALLOW_UNAUTHENTICATED is true (masked in logs).",
         alias="BUNKERWEB_WEBSOCKET_TOKEN",
     )
+    read_token: SecretStr | None = Field(
+        default=None,
+        description="Second shared secret for /mcp, /rpc and /ws whose holder can only read; "
+        "must differ from BUNKERWEB_WEBSOCKET_TOKEN (masked in logs).",
+        alias="MCP_READ_TOKEN",
+    )
     allow_unauthenticated: bool = Field(
         default=False,
         description="Let the HTTP server start with writes enabled and no token. "
@@ -167,6 +173,11 @@ class Settings(BaseSettings):
         description="Rate limit for /ws WebSocket endpoint (format: '500/minute'). Only applies if RATE_LIMIT_ENABLED=true.",
         alias="RATE_LIMIT_WS",
     )
+    rate_limit_mcp: str = Field(
+        default="120/minute",
+        description="Rate limit for /mcp endpoint (format: '120/minute'). Only applies if RATE_LIMIT_ENABLED=true.",
+        alias="RATE_LIMIT_MCP",
+    )
     cache_enabled: bool = Field(
         default=True,
         description="Enable caching layer for read-only operations.",
@@ -236,6 +247,19 @@ class Settings(BaseSettings):
         if self.websocket_token is None:
             return None
         return self.websocket_token.get_secret_value()
+
+    def get_read_token(self) -> str | None:
+        """Get the read-only token securely.
+
+        Returns:
+            The token string, or None if not configured.
+
+        Note:
+            Use this method cautiously and never log the returned value.
+        """
+        if self.read_token is None:
+            return None
+        return self.read_token.get_secret_value()
 
 
 @lru_cache(maxsize=1)

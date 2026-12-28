@@ -21,3 +21,10 @@ class ToolExecutionError(Exception):
 
     def __init__(self, message: str) -> None:
         super().__init__(message)
+
+
+class ToolForbiddenError(Exception):
+    """Raised when the caller may not run the tool."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message)

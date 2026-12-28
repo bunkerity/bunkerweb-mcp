@@ -43,9 +43,14 @@ class StubSettings(SimpleNamespace):
         """Get API token value for testing."""
         return self.bunkerweb_api_token
 
+    def get_read_token(self) -> str | None:
+        """No read-only token in these tests."""
+        return None
+
     rate_limit_tools: str = "30/minute"
     rate_limit_rpc: str = "100/minute"
     rate_limit_ws: str = "500/minute"
+    rate_limit_mcp: str = "120/minute"
     cache_enabled: bool = False
 
 
@@ -154,7 +159,12 @@ def _build_stubbed_app(
     monkeypatch.setattr("bunkerweb_mcp.main.load_catalog", lambda settings: StubPromptCatalog())
 
     def tools_factory(
-        client: StubClient, prompt_catalog=None, logs_path=None, redaction=None, read_only=False
+        client: StubClient,
+        prompt_catalog=None,
+        logs_path=None,
+        redaction=None,
+        read_only=False,
+        require_caller=False,
     ) -> StubTools:
         tools.client = client
         tools.redaction = redaction

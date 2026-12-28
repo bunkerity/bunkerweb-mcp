@@ -2,15 +2,23 @@
 
 from __future__ import annotations
 
+import functools
 from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, ParamSpec, TypeVar
 
 from mcp.types import ToolAnnotations
+from pydantic import ValidationError
 
-from ..exceptions import BunkerWebError, ToolExecutionError, ToolValidationError
-from ..metrics import count_tool_calls, tool_calls_total
+from ..auth import current_caller
+from ..exceptions import (
+    BunkerWebError,
+    ToolExecutionError,
+    ToolForbiddenError,
+    ToolValidationError,
+)
+from ..metrics import count_tool_calls, record_tool_call
 from ..redaction import withheld_error
 from . import (
     ban_handlers,
@@ -241,6 +249,44 @@ def effect_for(name: str) -> ToolEffect:
     return TOOL_EFFECTS.get(name, ToolEffect(read_only=False, destructive=True))
 
 
+P = ParamSpec("P")
+R = TypeVar("R")
+
+
+def guard_writes(
+    name: str, handler: Callable[P, Awaitable[R]], *, require_caller: bool
+) -> Callable[P, Awaitable[R]]:
+    """Refuse a write tool to a caller that may only read.
+
+    Args:
+        name: Registered tool name; an unknown one counts as a write.
+        handler: Tool handler. Its signature is kept, because the SDK reads it.
+        require_caller: Also refuse writes when no caller is set (the HTTP server).
+
+    Returns:
+        The wrapped handler.
+    """
+
+    @functools.wraps(handler)
+    async def guarded(*args: P.args, **kwargs: P.kwargs) -> R:
+        if not effect_for(name).read_only:
+            caller = current_caller.get()
+            allowed = not require_caller if caller is None else caller.can_write
+            if not allowed:
+                raise ToolForbiddenError(f"This caller is read-only: {name} needs write access.")
+        return await handler(*args, **kwargs)
+
+    return guarded
+
+
+def argument_errors(exc: ValidationError) -> str:
+    """Name the refused fields and why, without the submitted values."""
+    errors = exc.errors(include_input=False, include_url=False, include_context=False)
+    return "; ".join(
+        f"{'.'.join(map(str, error['loc'])) or 'arguments'}: {error['msg']}" for error in errors
+    )
+
+
 class Tools:
     """Collection of callable tools wired to the BunkerWeb client."""
 
@@ -251,7 +297,9 @@ class Tools:
         logs_path: Path | None = None,
         redaction: RedactionPolicy | None = None,
         read_only: bool = False,
+        require_caller: bool = False,
     ) -> None:
+        self.require_caller = require_caller
         self._client = client
         from ..prompt_catalog import PromptCatalog
 
@@ -387,9 +435,13 @@ class Tools:
             self._registry = {
                 name: entry for name, entry in self._registry.items() if effect_for(name).read_only
             }
-        # Last, so that every outcome of the wrappers above is counted.
+        # Last: the guard runs before any wrapper above, and every outcome, a refusal
+        # included, is counted.
         self._registry = {
-            name: (model, count_tool_calls(name, handler))
+            name: (
+                model,
+                count_tool_calls(name, guard_writes(name, handler, require_caller=require_caller)),
+            )
             for name, (model, handler) in self._registry.items()
         }
 
@@ -462,14 +514,17 @@ class Tools:
         async def executor(payload: dict[str, Any]) -> dict[str, Any]:
             try:
                 params = params_model.model_validate(payload)
-            except Exception as exc:  # noqa: BLE001 - bubble up validation errors
-                tool_calls_total.labels(tool_name=name, status="validation_error").inc()
-                raise ToolValidationError(str(exc)) from exc
+            except ValidationError as exc:
+                record_tool_call(name, "validation_error")
+                raise ToolValidationError(argument_errors(exc)) from None
+            except Exception as exc:  # noqa: BLE001 - its text may hold the arguments
+                record_tool_call(name, "validation_error")
+                raise ToolValidationError("Invalid arguments") from exc
             try:
                 return await handler(params)
             except BunkerWebError as exc:
                 raise ToolExecutionError(str(exc)) from exc
-            except (ToolValidationError, ToolExecutionError):
+            except (ToolValidationError, ToolExecutionError, ToolForbiddenError):
                 raise
             except Exception as exc:  # noqa: BLE001 - ensure consistent tool errors
                 raise ToolExecutionError("Unexpected tool execution error") from exc

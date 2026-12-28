@@ -8,7 +8,8 @@ from fastapi import status
 from starlette.websockets import WebSocketDisconnect
 
 from bunkerweb_mcp.config import Settings
-from bunkerweb_mcp.main import LOGGER, create_app
+from bunkerweb_mcp.main import create_app
+from bunkerweb_mcp.metrics import LOGGER
 from bunkerweb_mcp.prompt_catalog import DEFAULT_PROMPT_FILE
 from bunkerweb_mcp.schemas.bans import BansResponse
 from bunkerweb_mcp.schemas.common import ApiResponse

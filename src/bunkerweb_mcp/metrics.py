@@ -8,13 +8,18 @@ This module provides Prometheus metrics for monitoring the MCP server:
 """
 
 import functools
+import logging
 import time
 from collections.abc import Awaitable, Callable
+from contextvars import ContextVar
 from typing import ParamSpec, TypeVar
 
 from prometheus_client import Counter, Gauge, Histogram, Info
 
-from .exceptions import ToolValidationError
+from .auth import current_caller
+from .exceptions import ToolForbiddenError, ToolValidationError
+
+LOGGER = logging.getLogger(__name__)
 
 P = ParamSpec("P")
 R = TypeVar("R")
@@ -79,6 +84,38 @@ search_results_count = Histogram(
 )
 
 
+#: Set by a caller of ``record_tool_call`` who needs to know whether a call was recorded.
+recorded_calls: ContextVar[list[str] | None] = ContextVar("recorded_calls", default=None)
+
+
+def record_tool_call(name: str, outcome: str, duration: float | None = None) -> None:
+    """Count and log one finished tool call: who, which tool, the outcome, how long.
+
+    Args:
+        name: Registered tool name, used as the metric label.
+        outcome: ``success``, ``validation_error``, ``execution_error`` or ``forbidden``.
+        duration: Seconds the handler ran; None when the call was refused before it.
+    """
+    tool_calls_total.labels(tool_name=name, status=outcome).inc()
+    if duration is not None:
+        tool_duration_seconds.labels(tool_name=name).observe(duration)
+    seen = recorded_calls.get()
+    if seen is not None:
+        seen.append(outcome)
+    # Never a metric label: the number of callers has no limit. No arguments, no token.
+    caller = current_caller.get()
+    fields: dict[str, object] = {
+        "tool": name,
+        "outcome": outcome,
+        "caller": caller.name[:200] if caller else None,
+        "source": caller.source if caller else None,
+        "duration_seconds": duration,
+    }
+    if caller and caller.subject:
+        fields["subject"] = caller.subject[:200]
+    LOGGER.info("tool_call", extra={"metrics": fields})
+
+
 def count_tool_calls(name: str, handler: Callable[P, Awaitable[R]]) -> Callable[P, Awaitable[R]]:
     """Count and time every call of a tool handler.
 
@@ -102,9 +139,11 @@ def count_tool_calls(name: str, handler: Callable[P, Awaitable[R]]) -> Callable[
         except ToolValidationError:
             status = "validation_error"
             raise
+        except ToolForbiddenError:
+            status = "forbidden"
+            raise
         finally:
-            tool_calls_total.labels(tool_name=name, status=status).inc()
-            tool_duration_seconds.labels(tool_name=name).observe(time.monotonic() - start)
+            record_tool_call(name, status, time.monotonic() - start)
 
     return counted
 

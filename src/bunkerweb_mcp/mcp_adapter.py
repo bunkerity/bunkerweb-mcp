@@ -17,26 +17,41 @@ from mcp.extensions.skills.types import (
     Skill,
     SkillResource,
 )
-from mcp.server import MCPServer
+from mcp.server import MCPServer, MethodHandler, MethodMiddleware
 from mcp.server.caching import CacheHint
 from mcp.server.context import ServerRequestContext
 from mcp.server.mcpserver.exceptions import ResourceError, ToolError
 from mcp.server.mcpserver.prompts.base import Message, Prompt
 from mcp.server.mcpserver.resources import FunctionResource, TextResource
 from mcp.shared.exceptions import MCPError
+from mcp_types import CallToolRequestParams, CallToolResult, ListToolsResult, PaginatedRequestParams
+from mcp_types import Result as MCPResult
 from mcp_types.jsonrpc import INVALID_PARAMS
 from pydantic import BaseModel, Field, ValidationError
 from pydantic.fields import PydanticUndefined  # type: ignore[attr-defined]
 
 from . import __version__
+from .auth import current_caller
 from .config import Settings
-from .exceptions import BunkerWebError, ToolExecutionError, ToolValidationError
-from .metrics import count_tool_calls, tool_calls_total
+from .exceptions import (
+    BunkerWebError,
+    ToolExecutionError,
+    ToolForbiddenError,
+    ToolValidationError,
+)
+from .metrics import count_tool_calls, record_tool_call, recorded_calls
 from .search_client import SearchMode
 from .skill_catalog import SKILL_URI_PREFIX, SkillEntry, load_operator_skills, load_skills
 from .tools import Tools
 from .tools.paging import unbounded
-from .tools.registry import SEARCH_TOOL_DESCRIPTION, TOOL_EFFECTS, effect_for, tool_title
+from .tools.registry import (
+    SEARCH_TOOL_DESCRIPTION,
+    TOOL_EFFECTS,
+    argument_errors,
+    effect_for,
+    guard_writes,
+    tool_title,
+)
 
 ToolHandler = Callable[[BaseModel], Awaitable[dict[str, Any]]]
 
@@ -133,12 +148,15 @@ def _build_tool_callable(
     async def tool_callable(**raw_kwargs: Any) -> dict[str, Any]:
         try:
             params = params_model.model_validate(raw_kwargs)
-        except ValidationError:
+        except ValidationError as exc:
             # The SDK's schema check is looser than the model, so the handler is never reached.
-            tool_calls_total.labels(tool_name=name, status="validation_error").inc()
-            raise
+            record_tool_call(name, "validation_error")
+            # Not chained: the SDK would log the traceback, submitted values included.
+            raise ToolError(f"{argument_errors(exc)} {_HINT_PARAMETERS}") from None
         try:
             return await handler(params)
+        except ToolForbiddenError as exc:
+            raise ToolError(str(exc)) from exc
         except (BunkerWebError, ToolValidationError, ToolExecutionError) as exc:
             raise ToolError(f"{exc} {_steering_hint(name, exc)}") from exc
 
@@ -202,7 +220,8 @@ _INSTRUCTIONS_WRITES = (
     "database and applied by the scheduler later, so a success does not prove the change is "
     "live; confirm with the read tools. These ask a person for approval first in clients that "
     "support it: {approval}. Other write tools carry no server approval hint, so confirm "
-    "destructive ones with the user yourself.\n"
+    "destructive ones with the user yourself. Write tools that are not in the list are not "
+    "available to this caller.\n"
 )
 _INSTRUCTIONS_READ_ONLY = "\nThis server is read-only: it exposes no write tools.\n"
 _INSTRUCTIONS_SKILLS = (
@@ -237,6 +256,46 @@ def _build_instructions(settings: Settings, *, with_skills: bool) -> str:
     return "".join(parts)
 
 
+class _CallerMiddleware(MethodMiddleware):
+    """Hide write tools from a reader, and record the calls the SDK refuses by itself.
+
+    Hiding is all it does about rights: ``guard_writes`` is what refuses.
+    """
+
+    def __init__(self, is_tool: Callable[[str], bool]) -> None:
+        self._is_tool = is_tool
+
+    async def on_list_tools(
+        self,
+        ctx: ServerRequestContext[Any],
+        params: PaginatedRequestParams,
+        call_next: MethodHandler[PaginatedRequestParams, ListToolsResult],
+    ) -> ListToolsResult:
+        result = await call_next(ctx, params)
+        caller = current_caller.get()
+        if caller is not None and not caller.can_write:
+            result.tools = [tool for tool in result.tools if effect_for(tool.name).read_only]
+        return result
+
+    async def on_call_tool(
+        self,
+        ctx: ServerRequestContext[Any],
+        params: CallToolRequestParams,
+        call_next: MethodHandler[CallToolRequestParams, MCPResult],
+    ) -> MCPResult:
+        seen: list[str] = []
+        token = recorded_calls.set(seen)
+        try:
+            result = await call_next(ctx, params)
+        finally:
+            recorded_calls.reset(token)
+        # An error that nothing recorded is the SDK's schema check, which runs before our code.
+        refused = isinstance(result, CallToolResult) and result.is_error
+        if refused and not seen and self._is_tool(params.name):
+            record_tool_call(params.name, "validation_error")
+        return result
+
+
 def create_fastmcp_server(settings: Settings, tools: Tools) -> MCPServer:
     """Instantiate and populate a MCPServer server instance."""
 
@@ -253,6 +312,10 @@ def create_fastmcp_server(settings: Settings, tools: Tools) -> MCPServer:
         instructions=_build_instructions(settings, with_skills=bool(skills)),
         cache_hints=dict.fromkeys(LIST_METHODS, LIST_CACHE_HINT),
         extensions=[_skills_extension(skills)] if skills else [],
+        # An unknown name is not recorded: it must not become a metric label.
+        middleware=[
+            _CallerMiddleware(lambda name: server._tool_manager.get_tool(name) is not None)
+        ],
     )
 
     # Register all tools from the tools registry
@@ -288,7 +351,7 @@ def create_fastmcp_server(settings: Settings, tools: Tools) -> MCPServer:
     _register_skill_resources(server, skills)
 
     # Register semantic search tool
-    _register_search_tool(server, settings)
+    _register_search_tool(server, settings, getattr(tools, "require_caller", False))
 
     return server
 
@@ -455,7 +518,7 @@ def _register_resources(server: MCPServer, tools: Tools) -> None:
     )
 
 
-def _register_search_tool(server: MCPServer, settings: Settings) -> None:
+def _register_search_tool(server: MCPServer, settings: Settings, require_caller: bool) -> None:
     """Register the semantic search tool for BunkerWeb documentation."""
     import logging
 
@@ -565,7 +628,13 @@ def _register_search_tool(server: MCPServer, settings: Settings) -> None:
     # Register the tool
     effect = effect_for("search_bunkerweb_docs")
     server.add_tool(
-        count_tool_calls("search_bunkerweb_docs", search_bunkerweb_docs),
+        # Read-only today; guarded like a registry tool so that its effect alone decides.
+        count_tool_calls(
+            "search_bunkerweb_docs",
+            guard_writes(
+                "search_bunkerweb_docs", search_bunkerweb_docs, require_caller=require_caller
+            ),
+        ),
         name="search_bunkerweb_docs",
         description=SEARCH_TOOL_DESCRIPTION,
         title=tool_title("search_bunkerweb_docs"),

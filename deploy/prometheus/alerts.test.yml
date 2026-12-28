@@ -104,3 +104,34 @@ tests:
             exp_annotations:
               summary: "Low cache hit rate (0%)"
               description: "Cache hit rate is below 30%"
+
+  - name: successful and refused calls only
+    interval: 1m
+    input_series:
+      - series: 'mcp_tool_calls_total{tool_name="ping_api", status="success"}'
+        values: "0+10x15"
+      - series: 'mcp_tool_calls_total{tool_name="delete_service", status="forbidden"}'
+        values: "0+40x15"
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: HighToolErrorRate
+        exp_alerts: []
+
+  - name: refusals do not hide failing calls
+    interval: 1m
+    input_series:
+      - series: 'mcp_tool_calls_total{tool_name="delete_service", status="forbidden"}'
+        values: "0+80x15"
+      - series: 'mcp_tool_calls_total{tool_name="ping_api", status="success"}'
+        values: "0+16x15"
+      - series: 'mcp_tool_calls_total{tool_name="ping_api", status="execution_error"}'
+        values: "0+4x15"
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: HighToolErrorRate
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "High tool error rate (20%)"
+              description: "More than 10% of tool calls are failing"
