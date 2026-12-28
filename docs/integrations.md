@@ -549,6 +549,7 @@ MCP_OIDC_CLAIM=realm_access.roles
 MCP_OIDC_READ_VALUES=bunkerweb-reader
 MCP_OIDC_WRITE_VALUES=bunkerweb-writer
 MCP_OIDC_SCOPES=openid
+BUNKERWEB_REDACT_SECRETS=true
 ```
 
 ##### B. Scopes, each tied to a role
@@ -575,6 +576,7 @@ Server settings (the claim `scope` and the two values are the defaults):
 MCP_OIDC_ISSUER=https://sso.example.com/realms/bunkerweb
 MCP_OIDC_AUDIENCE=https://mcp.example.com/mcp
 MCP_PUBLIC_URL=https://mcp.example.com/mcp
+BUNKERWEB_REDACT_SECRETS=true
 ```
 
 A client asks for both scopes. Keycloak silently leaves out the one the person has no role for: a
@@ -594,6 +596,11 @@ For each person:
 #### 6. Server
 
 Set the variables of step 4, and list the public host name in `MCP_ALLOWED_HOSTS`. Restart the server.
+
+The run did not check `BUNKERWEB_REDACT_SECRETS=true`. Without it a reader can read passwords,
+private keys and BunkerWeb's API token, and some of those allow writes by another way. With it, a
+writer cannot change a sensitive setting. It does not cover everything: read
+[what a read token exposes](security.md#what-a-read-token-exposes) before you add readers.
 
 #### 7. Claude Code
 
@@ -650,65 +657,146 @@ it out of its own log, but a proxy in front may record it.
 
 ### Authentik
 
-> [!NOTE]
-> This guide has **not been run** against a real Authentik. It was written from the Authentik source
-> code (version 2026.11.1). Menu names can differ in your version. Test it with a read-only account.
+A reader can only read, a writer can read and write, and anyone else is refused. This guide was
+written from a run against **Authentik 2026.11.1** (Docker, plain HTTP on localhost) and **Claude
+Code 2.1.358**. A production Authentik behind HTTPS, other Authentik versions and other MCP clients
+were not run.
 
-The guide uses a `groups` claim, because a person cannot choose their own groups.
+Replace `https://authentik.example.com` and `https://mcp.example.com` with yours. Authentik builds
+the issuer from the host name of the request, so the MCP server must reach Authentik under the same
+name that people use in the browser.
 
-1. **Groups.** Under **Directory** > **Groups**, create `bunkerweb-readers` and `bunkerweb-writers`.
-   Add each person to one of them directly.
-2. **Provider.** Under **Applications** > **Providers**, create an **OAuth2/OpenID Provider**:
+The guide uses a `groups` claim, because a person cannot choose their own groups. In the run, the
+user settings page had no group field, and a reader's API calls to join the writers got `403`.
 
-   | Field | Value |
-   | --- | --- |
-   | **Provider Name** | `bunkerweb-mcp` |
-   | **Authorization Flow** | Your usual authorization flow |
-   | **Client Type** | **Public** (the default is Confidential) |
-   | **Client ID** | Keep the generated value and copy it |
-   | **Grant Types** | **Authorization Code** and **Refresh token** |
-   | **Redirect URIs/Origins (RegEx)** | Strict: `http://localhost:8765/callback` |
-   | **Signing Key** | A certificate, for example `authentik Self-signed Certificate`. Without it Authentik signs with `HS256`, which the server refuses. |
-   | **Encryption Key** | Leave empty. The server cannot read encrypted tokens. |
+> [!WARNING]
+> Do not give permissions with scopes on Authentik. In the run, two scope mappings `bunkerweb:read`
+> and `bunkerweb:write` were added to the provider, with the default `MCP_OIDC_CLAIM=scope`. A
+> person in **neither** group asked for both, got both, and banned an IP.
 
-3. **Advanced protocol settings** of the same provider:
+#### 1. Groups
 
-   | Field | Value |
-   | --- | --- |
-   | **Access Token Validity** | Short, for example `minutes=10` (the default is one hour) |
-   | **Scopes** | Keep `openid`, `email` and `profile`. Add the `offline_access` mapping. |
-   | **Include claims in id_token** | On (the default). It puts `groups` into the access token too. |
-   | **Issuer mode** | Keep the default: a different issuer for each provider |
+1. **Directory** > **Groups** > **New Group**. **Group Name**: `bunkerweb-readers`. Leave
+   **Superuser Privileges** off. **Create Group**.
+2. Do the same for `bunkerweb-writers`.
+3. Open each group, tab **Users** > **Add Existing User**, pick the people, **Confirm**, **Assign**.
 
-4. **Application.** Under **Applications** > **Applications**, create an application with the slug
-   `bunkerweb-mcp` and select the provider.
-5. **Server settings.** Replace the host names and the client ID:
+Add each person to one of the two groups **directly**. A person who is only in a child group of
+`bunkerweb-writers` gets `403`: the claim holds the name of the child group only.
 
-   ```bash
-   MCP_OIDC_ISSUER=https://authentik.example.com/application/o/bunkerweb-mcp/
-   MCP_OIDC_AUDIENCE=<client-id>
-   MCP_PUBLIC_URL=https://mcp.example.com/mcp
-   MCP_OIDC_CLAIM=groups
-   MCP_OIDC_READ_VALUES=bunkerweb-readers
-   MCP_OIDC_WRITE_VALUES=bunkerweb-writers
-   MCP_OIDC_SCOPES=openid,profile,offline_access
-   ```
+#### 2. Provider
 
-   Keep the final slash of the issuer. `profile` brings the `groups` claim. `offline_access` lets the
-   client renew the access token without a new sign-in.
-6. **Restart** the server, then [connect Claude Code](#connect-claude-code-with-oidc) with the client
-   ID and port `8765`.
-7. **Check** with one account of each group. A reader sees no write tools. The server writes one
-   [`tool_call` log line](OBSERVABILITY.md#tool-call-log) per call, with the user name and
-   `"source": "oidc"`.
+**Applications** > **Providers** > **New Provider** > **OAuth2/OpenID Provider** > **Next**.
 
-If it does not work:
-
-| Sign | Cause |
+| Field | Value |
 | --- | --- |
+| **Provider Name** | `bunkerweb-mcp` |
+| **Authorization Flow** | Your usual authorization flow. The run used `default-provider-authorization-explicit-consent`, which shows people a consent page. |
+| **Client Type** | **Public** (the default is **Confidential**) |
+| **Client ID** | Keep the generated value and copy it |
+| **Grant Types** | Keep only **Authorization Code** and **Refresh token**. A new provider has every box ticked except **Token exchange**, so untick the others. |
+| **Redirect URIs/Origins (RegEx)** | **Add entry**: **Strict**, **Authorization**, `http://localhost:8765/callback`. Do not leave it empty: the form says that Authentik then saves the first address that is used. |
+| **Signing Key** | Already `authentik Self-signed Certificate`. Keep a certificate: without one Authentik signs with `HS256`, which the server refuses. |
+
+#### 3. Advanced protocol settings
+
+Same form, further down.
+
+| Field | Value |
+| --- | --- |
+| **Access Token Validity** | Keep it short. The default is `minutes=5`; the run used `minutes=10`. |
+| **Refresh Token Validity** | The default is `days=30` |
+| **Scopes** | **Selected Scopes** holds the `openid`, `email` and `profile` mappings. Add `authentik default OAuth Mapping: OpenID 'offline_access'` from **Available Scopes**. |
+| **Encryption Key** | Leave empty. The server cannot read encrypted tokens. |
+| **Include claims in id_token** | On (the default). Off also removes `groups` from the access token. |
+| **Issuer mode** | Keep **Each provider has a different issuer, based on the application slug** |
+
+Then **Create**.
+
+The defaults above are those of the console form. A provider created through the API starts with
+others, for example `hours=1` for the access token and a new refresh token at every refresh
+(read in the Authentik source, not run). Set each field yourself there.
+
+#### 4. Application
+
+**Applications** > **Applications** > the arrow next to **New Application** > **with Existing
+Provider...**. **Application Name** and **Slug**: `bunkerweb-mcp`. **Provider**: `bunkerweb-mcp`.
+**Create Application**. (The plain **New Application** button starts a wizard that also creates a
+provider.)
+
+#### 5. Server
+
+```bash
+MCP_OIDC_ISSUER=https://authentik.example.com/application/o/bunkerweb-mcp/
+MCP_OIDC_AUDIENCE=<client-id>
+MCP_PUBLIC_URL=https://mcp.example.com/mcp
+MCP_OIDC_CLAIM=groups
+MCP_OIDC_READ_VALUES=bunkerweb-readers
+MCP_OIDC_WRITE_VALUES=bunkerweb-writers
+MCP_OIDC_SCOPES=openid,profile,offline_access
+BUNKERWEB_REDACT_SECRETS=true
+```
+
+Keep the final slash of the issuer. `profile` brings the `groups` claim. `offline_access` lets the
+client renew the access token without a new sign-in. List the public host name in
+`MCP_ALLOWED_HOSTS`, and restart the server.
+
+`BUNKERWEB_REDACT_SECRETS=true` was not set in the run. Without it a reader can read passwords,
+private keys and BunkerWeb's API token, and some of those allow writes by another way. With it, a
+writer cannot change a sensitive setting. It does not cover everything: read
+[what a read token exposes](security.md#what-a-read-token-exposes) before you add readers.
+
+#### 6. Claude Code
+
+```bash
+claude mcp add --transport http --scope user \
+  --client-id <client-id> --callback-port 8765 \
+  bunkerweb https://mcp.example.com/mcp
+claude mcp login --no-browser bunkerweb
+```
+
+Open the printed address, sign in, and paste the address you are sent to if Claude Code still waits
+for it. (`login` without `--no-browser` was not run.)
+
+#### 7. Check it
+
+```bash
+curl -si -X POST https://mcp.example.com/mcp/ | grep -i -E '^(HTTP|www-authenticate)'
+curl -s https://mcp.example.com/.well-known/oauth-protected-resource/mcp
+claude mcp get bunkerweb
+```
+
+(The two `curl` lines were not run as written; the run sent the same requests from a script.)
+
+Expect `401` with `resource_metadata="..."`, then a document whose `resource` is your
+`MCP_PUBLIC_URL` and whose `authorization_servers` holds your issuer, then `✔ Connected`. Then sign in
+once as a reader and once as a writer: the reader's tool list has no write tool (15 tools against 36
+with the default settings and `SEARCH_MODE=disabled`). The server writes one
+[`tool_call` log line](OBSERVABILITY.md#tool-call-log) per call, with the user name and
+`"source": "oidc"`.
+
+#### Tokens, sessions and keys with Authentik
+
+| Subject | What happens |
+| --- | --- |
+| Access token lifetime | **Access Token Validity** of the provider. The server accepts a token 30 seconds past its end, and closes a `/ws` connection then. |
+| Removing someone from a group | Counts at the next token refresh. The token in hand keeps its rights until it ends. |
+| Claude Code sessions | Claude Code asks for `offline_access` and gets a refresh token. A refresh returned no new refresh token in the run: the console sets **Refresh Token Threshold** to `hours=1`, so Authentik replaces the token only in its last hour. |
+| Sign-out, consent | Deleting all of the person's sessions did **not** end the refresh token. Deleting their consent did not either. |
+| Cutting someone off | **Directory** > **Users** > the person > **Deactivate** > **Deactivate User** refuses the next refresh, and activating them again does not bring the old token back. To end one session only: tab **Credentials / Tokens** > **OAuth Refresh Tokens**, select the token, **Delete**. Both leave the current access token valid until it ends. |
+| Authentik down | Tokens keep working while the cached keys last (up to 5 minutes). After a server restart the answer is `503` with `Retry-After: 10` (`/ws` refuses the upgrade with `403`). Static tokens keep working. The same token works again when Authentik is back. |
+
+A change or removal of the signing key was not run with Authentik; see
+[Signing keys](security.md#signing-keys).
+
+#### When it fails with Authentik
+
+| Symptom | Cause |
+| --- | --- |
+| Claude Code says "Authenticated", then `! Needs authentication` | The person is directly in neither group: the server answers `403`. |
+| `403` with `insufficient_scope` | The person is directly in neither group, `profile` is not requested, or **Include claims in id_token** is off. |
+| `401` with `invalid_token` | The issuer or the audience differs from the settings, or the client sent an ID token or a refresh token. |
 | Server log warns that a token is signed with `HS256` | No **Signing Key** on the provider. |
-| `403` with `insufficient_scope` | The person is in neither group, `profile` is not requested, or **Include claims in id_token** is off. |
-| `401` with `invalid_token` | The issuer or the audience differs from the settings, or the client sent a token that does not show that it is an access token. |
 | `503` | The server cannot reach the issuer URL, or does not trust its certificate. See [When the provider is down](security.md#when-the-provider-is-down). |
 
 ### Entra ID
@@ -726,9 +814,9 @@ claude mcp add --transport http --client-id <client-id> --callback-port <port> \
 `--header "Authorization: ..."`. Then run `claude mcp login bunkerweb`, or run `/mcp` in Claude Code,
 select `bunkerweb` and sign in in the browser.
 
-Sign-in was run with Claude Code 2.1.357 against Keycloak 26.5.2, with `claude mcp login
---no-browser`. The `/mcp` menu and `login` without `--no-browser` were not run. Authentik and Entra ID
-are untested.
+Sign-in was run with Claude Code 2.1.357 against Keycloak 26.5.2, and with Claude Code 2.1.358
+against Authentik 2026.11.1, both with `claude mcp login --no-browser`. The `/mcp` menu and `login`
+without `--no-browser` were not run. Entra ID is untested.
 
 ## Connect a client
 

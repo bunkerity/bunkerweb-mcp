@@ -204,8 +204,9 @@ counts at the next token refresh. Set short access token lifetimes at the provid
 connection closes when its token expires.
 
 Signing a user out at the provider does **not** end a Claude Code session that holds an offline token
-(with Keycloak, Claude Code asked for `offline_access`). Revoking the user's consent for the client,
-or disabling the user, does. The access token in hand still works until it expires.
+(Claude Code asked Keycloak and Authentik for `offline_access`). Disabling the user does. Revoking the
+user's consent for the client ends it with Keycloak but not with Authentik, where you delete the
+refresh token instead. The access token in hand still works until it expires.
 
 ### When the provider is down
 

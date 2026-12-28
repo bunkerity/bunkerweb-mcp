@@ -91,7 +91,7 @@ working next to it and are checked first.
 ### Neutral
 
 - Keycloak and Authentik setups are described in [docs/integrations.md](../integrations.md#sign-in-with-oidc).
-  Sign-in was run against Keycloak. Authentik and Entra ID are untested.
+  Sign-in was run against Keycloak 26.5.2 and Authentik 2026.11.1. Entra ID is untested.
 
 ## Notes
 

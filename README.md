@@ -542,7 +542,7 @@ MCP_PUBLIC_URL=https://mcp.example.com/mcp
 > [who gets write access](docs/security.md#who-gets-write-access) before you turn OIDC on.
 
 Set up steps for Keycloak and Authentik, and the Claude Code commands, are in
-[Sign in with OIDC](docs/integrations.md#sign-in-with-oidc). Authentik and Entra ID are untested.
+[Sign in with OIDC](docs/integrations.md#sign-in-with-oidc). Entra ID is untested.
 
 ### Confirmations
 
