@@ -47,6 +47,12 @@
       "addLabels": ["python"]
     },
     {
+      "description": "The OpenTelemetry instrumentation packages publish only betas (0.66b2), and by default a beta pin moves only to betas of the same x.y.z. Each opentelemetry-sdk release needs the matching beta line (0.67b2 for 1.46.2), so follow the newer lines too, or the python group cannot lock.",
+      "matchManagers": ["pip-compile"],
+      "matchPackageNames": ["opentelemetry-instrumentation-*"],
+      "ignoreUnstable": false
+    },
+    {
       "description": "The python-version inputs of actions/setup-python stay on the 3.11 floor of requires-python; the 3.11 to 3.14 test matrix is listed by hand.",
       "matchManagers": ["github-actions"],
       "matchDepTypes": ["uses-with"],
