@@ -34,6 +34,9 @@ class StubSettings(SimpleNamespace):
     redact_pattern: str | None = None
     read_only: bool = False
     allow_unauthenticated: bool = False
+    oidc_issuer: str | None = None
+    oidc_audience: str | None = None
+    public_url: str | None = None
 
     def get_websocket_token(self) -> str | None:
         """Get WebSocket token value for testing."""

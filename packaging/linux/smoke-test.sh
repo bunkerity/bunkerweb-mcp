@@ -373,6 +373,18 @@ check_status=0
 ) >/dev/null 2>&1 || check_status=$?
 assert_eq "bunkerweb-mcp-check exit status" "$check_status" 1
 
+step "the check script accepts each client credential alone and refuses none"
+check_with() { # <assignment...>; prints the exit status of the check script
+    local status=0
+    env -i MCP_ENV_FILE="$ENV_FILE" BUNKERWEB_API_TOKEN=dummy "$@" \
+        "$APP/bin/bunkerweb-mcp-check" >/dev/null 2>&1 || status=$?
+    echo "$status"
+}
+assert_eq "check with BUNKERWEB_WEBSOCKET_TOKEN alone" "$(check_with BUNKERWEB_WEBSOCKET_TOKEN=x)" 0
+assert_eq "check with MCP_READ_TOKEN alone" "$(check_with MCP_READ_TOKEN=x)" 0
+assert_eq "check with MCP_OIDC_ISSUER alone" "$(check_with MCP_OIDC_ISSUER=https://id.example.com)" 0
+assert_eq "check with no client credential" "$(check_with)" 1
+
 step "set BUNKERWEB_API_TOKEN and start the service"
 printf 'BUNKERWEB_API_TOKEN=dummy\n' >>"$ENV_FILE"
 service_start

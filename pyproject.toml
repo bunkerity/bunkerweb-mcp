@@ -31,6 +31,7 @@ dependencies = [
     "tenacity>=8.2.2",
     "pyyaml>=6",
     "mcp==2.4.1",
+    "pyjwt[crypto]>=2.15",
     "slowapi>=0.1.9",
     "limits>=3",
     "aiocache>=0.12.2",

@@ -15,6 +15,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 DOCKERFILE = Path(__file__).resolve().parent.parent / "Dockerfile"
 
 
@@ -54,6 +56,27 @@ def test_prestart_refuses_without_token(tmp_path: Path) -> None:
     assert refused.stderr.count("Refusing to start the HTTP server") == 1
 
 
-def test_prestart_passes_with_token(tmp_path: Path) -> None:
-    allowed = _run_prestart(tmp_path, BUNKERWEB_WEBSOCKET_TOKEN="x" * 32)
+@pytest.mark.parametrize(
+    "credential",
+    [
+        {"BUNKERWEB_WEBSOCKET_TOKEN": "x" * 32},
+        {"MCP_READ_TOKEN": "x" * 32},
+        {
+            "MCP_OIDC_ISSUER": "https://id.example.com",
+            "MCP_OIDC_AUDIENCE": "bunkerweb-mcp",
+            "MCP_PUBLIC_URL": "https://mcp.example.com/mcp",
+        },
+    ],
+    ids=["full-token", "read-token", "oidc"],
+)
+def test_prestart_passes_with_each_credential_alone(
+    tmp_path: Path, credential: dict[str, str]
+) -> None:
+    allowed = _run_prestart(tmp_path, **credential)
     assert allowed.returncode == 0, allowed.stderr
+
+
+def test_prestart_refuses_an_issuer_alone(tmp_path: Path) -> None:
+    refused = _run_prestart(tmp_path, MCP_OIDC_ISSUER="https://id.example.com")
+    assert refused.returncode != 0
+    assert "MCP_OIDC_AUDIENCE" in refused.stderr

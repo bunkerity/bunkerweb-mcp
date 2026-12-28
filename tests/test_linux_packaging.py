@@ -176,6 +176,9 @@ def _run_check(
         ({"BUNKERWEB_API_TOKEN": "x"}, True, 1),
         ({"BUNKERWEB_API_TOKEN": "", "BUNKERWEB_WEBSOCKET_TOKEN": "y"}, True, 1),
         ({"BUNKERWEB_WEBSOCKET_TOKEN": "y"}, True, 1),
+        ({"BUNKERWEB_API_TOKEN": "x", "MCP_READ_TOKEN": "y"}, True, 0),
+        ({"BUNKERWEB_API_TOKEN": "x", "MCP_OIDC_ISSUER": "https://id.example.com"}, True, 0),
+        ({"BUNKERWEB_API_TOKEN": "x", "MCP_READ_TOKEN": "", "MCP_OIDC_ISSUER": ""}, True, 1),
     ],
 )
 def test_check_script(
@@ -192,6 +195,13 @@ def test_check_script(
     assert "systemctl enable --now bunkerweb-mcp" in result.stderr
     if not create_file:
         assert "missing" in result.stderr
+
+
+def test_check_script_names_every_client_credential(tmp_path: Path) -> None:
+    result = _run_check(tmp_path, {"BUNKERWEB_API_TOKEN": "x"})
+    refusal = result.stderr.splitlines()[0]
+    for name in ("BUNKERWEB_WEBSOCKET_TOKEN", "MCP_READ_TOKEN", "MCP_OIDC_ISSUER"):
+        assert name in refusal
 
 
 def test_check_script_never_prints_secret_values(tmp_path: Path) -> None:
@@ -225,10 +235,20 @@ def test_env_template() -> None:
         "BUNKERWEB_LOGS_PATH",
         "MCP_READ_ONLY",
         "MCP_ALLOWED_HOSTS",
+        "MCP_READ_TOKEN",
+        "MCP_OIDC_ISSUER",
+        "MCP_OIDC_AUDIENCE",
+        "MCP_PUBLIC_URL",
+        "MCP_OIDC_CLAIM",
+        "MCP_OIDC_READ_VALUES",
+        "MCP_OIDC_WRITE_VALUES",
+        "MCP_OIDC_SCOPES",
     ):
         assert name in text, name
     comments = " ".join(line.lstrip("# ") for line in text.splitlines() if line.startswith("#"))
-    assert re.search(r"/mcp/.*every local process|every local process.*/mcp/", comments)
+    # A configured credential is enforced on every endpoint, with or without a logs path.
+    assert "Authorization: Bearer" in comments
+    assert "every local process" not in comments
     assert re.search(r"MCP_PORT.*MCP_ALLOWED_HOSTS|MCP_ALLOWED_HOSTS.*MCP_PORT", comments)
 
 
@@ -775,6 +795,10 @@ def test_smoke_test_covers_the_release_risks() -> None:
         "getfacl",  # purge leaves no ACL entry behind
         "rpm -Uvh",
         "dpkg -i",
+        "check_with BUNKERWEB_WEBSOCKET_TOKEN=",  # each client credential alone, and none
+        "check_with MCP_READ_TOKEN=",
+        "check_with MCP_OIDC_ISSUER=",
+        'assert_eq "check with no client credential" "$(check_with)" 1',
     ):
         assert needle in text, needle
     # An unmanaged start never gets more privilege than the unit grants.

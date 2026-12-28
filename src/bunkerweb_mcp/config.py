@@ -67,6 +67,43 @@ class Settings(BaseSettings):
         "must differ from BUNKERWEB_WEBSOCKET_TOKEN (masked in logs).",
         alias="MCP_READ_TOKEN",
     )
+    oidc_issuer: str | None = Field(
+        default=None,
+        description="Issuer URL of the OpenID Connect provider. Setting it turns OIDC sign-in "
+        "on; MCP_OIDC_AUDIENCE and MCP_PUBLIC_URL are then required.",
+        alias="MCP_OIDC_ISSUER",
+    )
+    oidc_audience: str | None = Field(
+        default=None,
+        description="Accepted 'aud' values of an access token, comma-separated.",
+        alias="MCP_OIDC_AUDIENCE",
+    )
+    public_url: str | None = Field(
+        default=None,
+        description="Public URL of the MCP endpoint, for example https://mcp.example.com/mcp.",
+        alias="MCP_PUBLIC_URL",
+    )
+    oidc_claim: str = Field(
+        default="scope",
+        description="Claim of the access token that carries the permission.",
+        alias="MCP_OIDC_CLAIM",
+    )
+    oidc_read_values: str = Field(
+        default="bunkerweb:read",
+        description="Comma-separated claim values that allow reading.",
+        alias="MCP_OIDC_READ_VALUES",
+    )
+    oidc_write_values: str = Field(
+        default="bunkerweb:write",
+        description="Comma-separated claim values that allow writing, and so reading.",
+        alias="MCP_OIDC_WRITE_VALUES",
+    )
+    oidc_scopes: str | None = Field(
+        default=None,
+        description="Scopes clients are told to request. Defaults to the read and write values "
+        "when MCP_OIDC_CLAIM is 'scope'; required otherwise.",
+        alias="MCP_OIDC_SCOPES",
+    )
     allow_unauthenticated: bool = Field(
         default=False,
         description="Let the HTTP server start with writes enabled and no token. "
@@ -194,6 +231,12 @@ class Settings(BaseSettings):
     @classmethod
     def empty_path_is_disabled(cls, value: object) -> object:
         """Keep an empty environment variable from resolving to the current directory."""
+        return None if value == "" else value
+
+    @field_validator("oidc_issuer", "oidc_audience", "public_url", "oidc_scopes", mode="before")
+    @classmethod
+    def empty_is_unset(cls, value: object) -> object:
+        """A Compose file passes an unset variable through as an empty one."""
         return None if value == "" else value
 
     @field_validator("redact_pattern", mode="before")

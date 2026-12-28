@@ -6,6 +6,7 @@ pydantic-settings==2.16.3
 python-dotenv==1.2.4
 tenacity==9.2.1
 mcp==2.4.1
+pyjwt[crypto]==2.15.1
 slowapi==0.1.10
 limits==5.8.0
 aiocache==0.12.3

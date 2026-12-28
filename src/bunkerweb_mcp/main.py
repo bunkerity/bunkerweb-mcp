@@ -6,9 +6,13 @@ import asyncio
 import inspect
 import json
 import logging
+import re
+import time
 from contextlib import asynccontextmanager, suppress
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
+from urllib.parse import unquote, urlsplit
 
 import httpx
 import limits
@@ -23,10 +27,11 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 from . import __version__
 from .auth import Authenticator, AuthRefused, Caller, as_caller
 from .client import BunkerWebClient
-from .config import get_settings
+from .config import Settings, get_settings
 from .exceptions import ToolExecutionError, ToolForbiddenError, ToolValidationError
 from .mcp_adapter import create_fastmcp_server
 from .metrics import active_websockets, initialize_metrics, record_tool_call
+from .oidc import LEEWAY, OidcVerifier, is_secure
 from .prompt_catalog import load_catalog
 from .rate_limiter import WebSocketRateLimiter
 from .redaction import policy_from_settings
@@ -37,28 +42,143 @@ from .utils.logging import configure_logging
 
 LOGGER = logging.getLogger(__name__)
 
+_METADATA_PATH = "/.well-known/oauth-protected-resource"
+# What may stand between quotes in a WWW-Authenticate header (RFC 6749, NQCHAR).
+_QUOTABLE = re.compile(r"[\x21\x23-\x5b\x5d-\x7e]+")
+
+
+@dataclass(frozen=True, slots=True)
+class _Oidc:
+    """What OIDC sign-in adds to the app."""
+
+    verifier: OidcVerifier
+    metadata: dict[str, Any]
+    metadata_url: str
+    path: str  # of MCP_PUBLIC_URL, without a final slash
+    scopes: list[str]
+
+
+def _listed(name: str, value: str) -> list[str]:
+    """Split a comma-separated setting, refusing an empty one."""
+    items = [item.strip() for item in value.split(",") if item.strip()]
+    if not items:
+        raise RuntimeError(f"{name} is empty.")
+    return items
+
+
+def _build_oidc(settings: Settings) -> _Oidc | None:
+    """Read the OIDC settings. A half-finished configuration stops the start.
+
+    Raises:
+        RuntimeError: A setting is missing, empty or unusable. The message names it.
+    """
+    issuer, audience, public_url = (
+        settings.oidc_issuer,
+        settings.oidc_audience,
+        settings.public_url,
+    )
+    if issuer is None:
+        if audience is not None or public_url is not None:
+            raise RuntimeError(
+                "MCP_OIDC_AUDIENCE or MCP_PUBLIC_URL is set without MCP_OIDC_ISSUER: set the "
+                "issuer to turn OIDC sign-in on, or unset both."
+            )
+        return None
+    if audience is None or public_url is None:
+        missing = [
+            name
+            for name, value in (("MCP_OIDC_AUDIENCE", audience), ("MCP_PUBLIC_URL", public_url))
+            if value is None
+        ]
+        raise RuntimeError(f"MCP_OIDC_ISSUER is set: also set {' and '.join(missing)}.")
+
+    claim = settings.oidc_claim.strip()
+    if not claim:
+        raise RuntimeError("MCP_OIDC_CLAIM is empty.")
+    read_values = _listed("MCP_OIDC_READ_VALUES", settings.oidc_read_values)
+    write_values = _listed("MCP_OIDC_WRITE_VALUES", settings.oidc_write_values)
+    if settings.oidc_scopes is not None:
+        scopes = settings.oidc_scopes.replace(",", " ").split()
+    elif claim == "scope":
+        scopes = read_values + write_values
+    else:
+        raise RuntimeError(
+            "MCP_OIDC_SCOPES is required when MCP_OIDC_CLAIM is not 'scope': name the scopes "
+            "a client has to request."
+        )
+    if not scopes or not all(_QUOTABLE.fullmatch(scope) for scope in scopes):
+        raise RuntimeError(
+            "MCP_OIDC_SCOPES (or the read and write values) must hold scope names without "
+            "spaces, quotes, backslashes or non-ASCII characters."
+        )
+
+    parts = urlsplit(public_url)
+    if (
+        not is_secure(public_url)
+        or not _QUOTABLE.fullmatch(public_url)
+        or "@" in parts.netloc  # it is published as is, so no user or password
+        or parts.query
+        or parts.fragment
+    ):
+        raise RuntimeError(
+            "MCP_PUBLIC_URL must be an https URL (http is accepted for localhost only) "
+            "without user, query or fragment."
+        )
+    if claim in ("scope", "scp") and not settings.read_only:
+        LOGGER.warning(
+            "MCP_OIDC_CLAIM is '%s': everyone to whom the provider gives a write scope can "
+            "write. Limit who gets it at the provider, or use a group or role claim.",
+            claim,
+        )
+    path = parts.path.rstrip("/")
+    return _Oidc(
+        verifier=OidcVerifier(
+            issuer=issuer,
+            audiences=_listed("MCP_OIDC_AUDIENCE", audience),
+            claim=claim,
+            read_values=read_values,
+            write_values=write_values,
+        ),
+        # Built from the settings only: the request's Host header has no say.
+        metadata={
+            # Claude Code refuses a final slash when it connects to the address without one.
+            "resource": public_url.rstrip("/"),
+            "authorization_servers": [issuer],
+            "scopes_supported": scopes,
+            "bearer_methods_supported": ["header"],
+        },
+        metadata_url=f"{parts.scheme}://{parts.netloc}{_METADATA_PATH}{path}",
+        path=unquote(path),
+        scopes=scopes,
+    )
+
 
 def create_app() -> FastAPI:
     settings = get_settings()
     configure_logging(settings.log_level)
     logs_path = settings.bunkerweb_logs_path
+    oidc = _build_oidc(settings)
     authenticator = Authenticator(
         full_token=settings.get_websocket_token(),
         read_token=settings.get_read_token(),
         read_only=settings.read_only,
+        oidc=oidc.verifier if oidc else None,
+        metadata_url=oidc.metadata_url if oidc else None,
+        scopes=oidc.scopes if oidc else (),
     )
     if logs_path is not None and not authenticator.configured:
         raise RuntimeError(
             "BUNKERWEB_WEBSOCKET_TOKEN is required when BUNKERWEB_LOGS_PATH is configured "
-            "(MCP_READ_TOKEN also counts)"
+            "(MCP_READ_TOKEN or MCP_OIDC_ISSUER also counts)"
         )
     if not authenticator.configured:
         if not (settings.read_only or settings.allow_unauthenticated):
             raise RuntimeError(
                 "Refusing to start the HTTP server: write tools are enabled and "
                 "BUNKERWEB_WEBSOCKET_TOKEN is not set, so anyone who can reach the port could "
-                "change BunkerWeb. Set BUNKERWEB_WEBSOCKET_TOKEN or MCP_READ_TOKEN, or set "
-                "MCP_READ_ONLY=true, or set MCP_ALLOW_UNAUTHENTICATED=true to accept the risk."
+                "change BunkerWeb. Set BUNKERWEB_WEBSOCKET_TOKEN, MCP_READ_TOKEN or "
+                "MCP_OIDC_ISSUER, or set MCP_READ_ONLY=true, or set "
+                "MCP_ALLOW_UNAUTHENTICATED=true to accept the risk."
             )
         LOGGER.warning(
             "HTTP endpoints are unauthenticated (BUNKERWEB_WEBSOCKET_TOKEN is not set, %s)",
@@ -188,6 +308,14 @@ def create_app() -> FastAPI:
             await mcp_app(scope, receive, send)
 
     app.mount("/mcp", guarded_mcp)
+
+    if oidc is not None:
+        # Public by design (RFC 9728): no token and no Host check, the content is fixed.
+        @app.get(_METADATA_PATH + "{suffix:path}", include_in_schema=False)
+        async def protected_resource_metadata(suffix: str) -> dict[str, Any]:
+            if suffix not in ("", oidc.path, f"{oidc.path}/"):
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND)
+            return oidc.metadata
 
     @app.get("/tools")
     async def list_tools(
@@ -335,16 +463,29 @@ def create_app() -> FastAPI:
             await ws.close(code=status.WS_1008_POLICY_VIOLATION)
             return
         await ws.accept()
+        # A connection does not outlive its token, with the verifier's leeway.
+        deadline = None if caller.expires_at is None else caller.expires_at + LEEWAY
         with as_caller(caller):
-            await serve_ws(ws, tools)
+            await serve_ws(ws, tools, deadline)
 
-    async def serve_ws(ws: WebSocket, tools: Tools) -> None:
+    async def serve_ws(ws: WebSocket, tools: Tools, deadline: int | None) -> None:
         active_websockets.inc()
         connection_id = f"{ws.client.host}:{ws.client.port}" if ws.client else "unknown"
 
         try:
             while True:
-                raw = await ws.receive_text()
+                if deadline is None:
+                    raw = await ws.receive_text()
+                else:
+                    expired = True
+                    with suppress(TimeoutError):
+                        async with asyncio.timeout(deadline - time.time()):
+                            raw = await ws.receive_text()
+                            # A queued message is read without waiting, past the timeout.
+                            expired = time.time() >= deadline
+                    if expired:
+                        await ws.close(code=status.WS_1008_POLICY_VIOLATION)
+                        return
 
                 # Check rate limit if enabled
                 if settings.rate_limit_enabled and ws_rate_limiter.check_rate_limit(connection_id):

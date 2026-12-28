@@ -12,6 +12,16 @@ ROOT = Path(__file__).resolve().parent.parent
 COMPOSE_FILES = ["docker-compose.yml", "docker-compose-mcp-only.yml"]
 ALLOWED_HOSTS = "localhost,localhost:8080,127.0.0.1,127.0.0.1:8080,bw-mcp,bw-mcp:8080"
 TOKEN_REQUIRED = "${BUNKERWEB_WEBSOCKET_TOKEN:?set BUNKERWEB_WEBSOCKET_TOKEN}"
+PASSED_THROUGH = [
+    "MCP_READ_TOKEN",
+    "MCP_OIDC_ISSUER",
+    "MCP_OIDC_AUDIENCE",
+    "MCP_PUBLIC_URL",
+    "MCP_OIDC_CLAIM",
+    "MCP_OIDC_READ_VALUES",
+    "MCP_OIDC_WRITE_VALUES",
+    "MCP_OIDC_SCOPES",
+]
 
 
 def _service(name: str) -> dict[str, Any]:
@@ -20,12 +30,16 @@ def _service(name: str) -> dict[str, Any]:
     return service
 
 
-def _environment(service: dict[str, Any]) -> dict[str, str]:
-    """Return the service environment as a dict, whether written as a map or a list."""
+def _environment(service: dict[str, Any]) -> dict[str, str | None]:
+    """Return the service environment as a dict, whether written as a map or a list.
+
+    A name without a value (``- NAME`` or ``NAME:``) maps to None: passed through only if set.
+    """
     env = service.get("environment", {})
     if isinstance(env, list):
-        return dict(item.split("=", 1) for item in env)
-    return {key: str(value) for key, value in env.items()}
+        split = (item.partition("=") for item in env)
+        return {key: value if sep else None for key, sep, value in split}
+    return {key: None if value is None else str(value) for key, value in env.items()}
 
 
 @pytest.mark.parametrize("compose_file", COMPOSE_FILES)
@@ -46,6 +60,19 @@ def test_rebinding_protection_on(compose_file: str) -> None:
     assert env["MCP_ALLOWED_HOSTS"] == ALLOWED_HOSTS
 
 
+def test_the_demo_stack_requires_the_full_token() -> None:
+    env = _environment(_service("docker-compose.yml"))
+    assert env["BUNKERWEB_WEBSOCKET_TOKEN"] == TOKEN_REQUIRED
+
+
+def test_the_standalone_file_leaves_the_refusal_to_the_server() -> None:
+    env = _environment(_service("docker-compose-mcp-only.yml"))
+    assert env["BUNKERWEB_WEBSOCKET_TOKEN"] == "${BUNKERWEB_WEBSOCKET_TOKEN:-}"
+
+
 @pytest.mark.parametrize("compose_file", COMPOSE_FILES)
-def test_client_token_required(compose_file: str) -> None:
-    assert _environment(_service(compose_file))["BUNKERWEB_WEBSOCKET_TOKEN"] == TOKEN_REQUIRED
+def test_credential_settings_pass_through_unset_when_unset(compose_file: str) -> None:
+    """An empty MCP_OIDC_CLAIM or value list would override the default and stop the start."""
+    env = _environment(_service(compose_file))
+    for name in PASSED_THROUGH:
+        assert name in env and env[name] is None, name

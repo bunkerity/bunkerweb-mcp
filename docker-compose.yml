@@ -73,6 +73,16 @@ services:
       # BUNKERWEB_RETRY_BACKOFF_MAX: "5.0"
       # Client token for /mcp/, /rpc and /ws: export it or set it in .env before `docker compose up`
       BUNKERWEB_WEBSOCKET_TOKEN: "${BUNKERWEB_WEBSOCKET_TOKEN:?set BUNKERWEB_WEBSOCKET_TOKEN}"
+      # Passed through only when set in your shell or .env: a read-only token and OIDC sign-in
+      # (see docs/security.md). Behind a reverse proxy, add its host to MCP_ALLOWED_HOSTS below.
+      MCP_READ_TOKEN:
+      MCP_OIDC_ISSUER:
+      MCP_OIDC_AUDIENCE:
+      MCP_PUBLIC_URL:
+      MCP_OIDC_CLAIM:
+      MCP_OIDC_READ_VALUES:
+      MCP_OIDC_WRITE_VALUES:
+      MCP_OIDC_SCOPES:
       BUNKERWEB_LOG_LEVEL: INFO
       # Runtime log tools require a shared read-only log mount (and the token above):
       # BUNKERWEB_LOGS_PATH: /var/log/bunkerweb

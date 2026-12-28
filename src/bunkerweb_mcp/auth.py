@@ -3,14 +3,17 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from secrets import compare_digest
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 from starlette.datastructures import Headers
+
+if TYPE_CHECKING:
+    from .oidc import OidcVerifier
 
 _BEARER_CHALLENGE = {"WWW-Authenticate": 'Bearer realm="bunkerweb-mcp"'}
 _INVALID_TOKEN = "Invalid MCP token"
@@ -67,15 +70,21 @@ def _token_matches(provided: str | bytes, expected: str) -> bool:
     return compare_digest(provided, expected.encode("utf-8", "surrogatepass"))
 
 
+def _bearer(headers: Headers) -> str | None:
+    """The value of ``Authorization: Bearer``, or None."""
+    authorization = headers.get("authorization", "")
+    return authorization[7:].strip() if authorization[:7].lower() == "bearer " else None
+
+
 def _candidates(headers: Headers, query_token: str | None, header_alias: bool) -> list[str | bytes]:
     """``Authorization: Bearer``, the deprecated ``x-mcp-token`` and a query token.
 
     Starlette decodes header values as latin-1; re-encoding recovers the raw bytes.
     """
     candidates: list[str | bytes] = []
-    authorization = headers.get("authorization", "")
-    if authorization[:7].lower() == "bearer ":
-        candidates.append(authorization[7:].strip().encode("latin-1"))
+    bearer = _bearer(headers)
+    if bearer is not None:
+        candidates.append(bearer.encode("latin-1"))
     alias = headers.get("x-mcp-token") if header_alias else None
     if alias is not None:
         candidates.append(alias.encode("latin-1"))
@@ -87,7 +96,16 @@ def _candidates(headers: Headers, query_token: str | None, header_alias: bool) -
 class Authenticator:
     """Turn request headers into a ``Caller``, or refuse."""
 
-    def __init__(self, *, full_token: str | None, read_token: str | None, read_only: bool) -> None:
+    def __init__(
+        self,
+        *,
+        full_token: str | None,
+        read_token: str | None,
+        read_only: bool,
+        oidc: OidcVerifier | None = None,
+        metadata_url: str | None = None,
+        scopes: Sequence[str] = (),
+    ) -> None:
         if full_token and full_token == read_token:
             raise RuntimeError(
                 "BUNKERWEB_WEBSOCKET_TOKEN and MCP_READ_TOKEN must differ: "
@@ -103,21 +121,30 @@ class Authenticator:
             if token
         ]
         self._anonymous = Caller("anonymous", "anonymous", can_write=not read_only)
+        self._oidc = oidc
+        self._read_only = read_only
+        # RFC 9728: tell the client where the metadata is and which scopes to request.
+        self._challenge = _BEARER_CHALLENGE["WWW-Authenticate"]
+        if oidc is not None and metadata_url is not None:
+            self._challenge += f', resource_metadata="{metadata_url}", scope="{" ".join(scopes)}"'
 
     @property
     def configured(self) -> bool:
         """Whether a credential is required."""
-        return bool(self._tokens)
+        return bool(self._tokens) or self._oidc is not None
 
     async def authenticate(
         self, headers: Headers, *, query_token: str | None = None, header_alias: bool = True
     ) -> Caller:
         """Identify the caller. ``/ws`` passes ``header_alias=False`` and its ``?token=``.
 
+        Static tokens come first. A provider token counts in ``Authorization: Bearer`` only:
+        the MCP specification forbids access tokens in a URL.
+
         Raises:
-            AuthRefused: A credential is configured and the request presents none of them.
+            AuthRefused: A credential is configured and the request presents no acceptable one.
         """
-        if not self._tokens:
+        if not self.configured:
             return self._anonymous
         candidates = _candidates(headers, query_token, header_alias)
         # Compare every candidate with every token: no early exit on the first match.
@@ -127,6 +154,35 @@ class Authenticator:
             for candidate in candidates
             if _token_matches(candidate, token)
         ]
-        if not granted:
-            raise AuthRefused(401, _INVALID_TOKEN, dict(_BEARER_CHALLENGE))
-        return granted[0]
+        if granted:
+            return granted[0]
+        bearer = _bearer(headers)
+        if self._oidc is None or bearer is None:
+            raise self._refused(401, _INVALID_TOKEN)
+        return await self._verify(self._oidc, bearer)
+
+    def _refused(self, status: int, detail: str, error: str | None = None) -> AuthRefused:
+        challenge = self._challenge
+        if error is not None and self._oidc is not None:
+            challenge += f', error="{error}"'
+        return AuthRefused(status, detail, {"WWW-Authenticate": challenge})
+
+    async def _verify(self, oidc: OidcVerifier, token: str) -> Caller:
+        # Imported here: oidc.py imports Caller from this module.
+        from .oidc import FAILURE_HOLD, InvalidToken, NoPermission, ProviderUnavailable
+
+        try:
+            caller = await oidc.verify(token)
+        except InvalidToken:
+            raise self._refused(401, _INVALID_TOKEN, "invalid_token") from None
+        except NoPermission:
+            raise self._refused(
+                403, "This token grants no access to this server", "insufficient_scope"
+            ) from None
+        except ProviderUnavailable:
+            # Not 401: the token may be good, so the client should keep it and retry.
+            raise AuthRefused(
+                503, "The sign-in provider is unavailable", {"Retry-After": str(FAILURE_HOLD)}
+            ) from None
+        # The verifier knows nothing about MCP_READ_ONLY.
+        return replace(caller, can_write=False) if self._read_only else caller
